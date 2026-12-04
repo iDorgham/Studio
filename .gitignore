@@ -1,0 +1,6 @@
+node_modules/
+.env*
+*.local
+secrets/
+.studio-data/
+exports/

@@ -1,0 +1,12 @@
+﻿id,client,date,format,pillar,title,caption_en,caption_ar_egyptian,asset_need,event_confirmed,evergreen_fallback,status,notes
+FRD-01,Friends Bar (SYNTHETIC),2027-01-01,Static,Greeting,New year greeting,"New year, same friends, same sunset spot. Happy 2027.",سنة جديدة حلوة على الشلة كلها.,Brand graphic,n/a,,Draft,Greeting only.
+FRD-02,Friends Bar (SYNTHETIC),2027-01-03,Reel,Sunset,Marina golden hour,Golden hour does the work. We just keep the chairs facing west.,الغروب في المارينا مش محتاج كلام.,Footage: sunset over marina (venue-accurate),n/a,Still of marina at sunset,Blocked: footage missing,Must be actual venue view.
+FRD-03,Friends Bar (SYNTHETIC),2027-01-07,Static,Greeting,Coptic Christmas greeting,Merry Christmas to everyone celebrating tonight.,عيد ميلاد مجيد، كل سنة وانتم طيبين.,Brand graphic,n/a,,Draft,Greeting only.
+FRD-04,Friends Bar (SYNTHETIC),2027-01-10,Carousel,Friends,Who is your usual table?,Tag the friend who always picks the seat with the best view.,ابعت اللي دايما بيحجز احسن ترابيزة.,Photos: venue seating (no guests),n/a,Illustrated seating graphic,Draft,
+FRD-05,Friends Bar (SYNTHETIC),2027-01-13,Static,Atmosphere,Evening lights,"String lights on, jackets optional.",الأنوار على المراسي.,Photo: evening lights,n/a,,Ready for review,
+FRD-06,Friends Bar (SYNTHETIC),2027-01-16,Reel,Live music,Live music night (event unconfirmed),Music on the marina this Saturday.,موسيقى على المارينا.,Event poster or confirmation from owner,false,"Evergreen: 'Good music, good company, any evening.'",Blocked: event unconfirmed,Cannot be approved as fact until confirmed (PRD A2).
+FRD-07,Friends Bar (SYNTHETIC),2027-01-20,Static,Friends,Birthday at the bar,Cake optional. Friends compulsory.,عيد ميلاد وسط الأصحاب.,Photo: styled table (no guests),n/a,Brand graphic,Draft,No offer invented.
+FRD-08,Friends Bar (SYNTHETIC),2027-01-22,Carousel,Sunset,Sunset in five frames,"Five minutes, five frames, one marina.",خمس لقطات للغروب.,5 sunset photos,n/a,Single best frame,Draft,
+FRD-09,Friends Bar (SYNTHETIC),2027-01-27,Reel,Friends,Weekday evening,Tuesday is also a night out if you plan it.,الثلاثاء كمان خروجة.,Footage: evening ambience,n/a,Still evening photo,Draft,
+FRD-10,Friends Bar (SYNTHETIC),2027-01-29,Static,Atmosphere,Drinks on the counter,"Poured, not rushed.",الكاسات جاهزة.,Photo: bar counter,n/a,,Ready for review,
+FRD-11,Friends Bar (SYNTHETIC),2027-01-31,Static,Friends,End-of-month thank you,"January, done. Thanks for filling the chairs.",شكرا يناير.,Brand graphic,n/a,,Draft,

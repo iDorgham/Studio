@@ -1,0 +1,19 @@
+{
+  "synthetic": true,
+  "client": "The Lodge Restaurant & Bar",
+  "direction": "food-led: real dishes, warm dinner, actual marina venue (proposal, not approved identity)",
+  "primary_language": "en",
+  "secondary_language": "ar-EG",
+  "arabic_register": "Egyptian colloquial",
+  "voice": {
+    "tone": "warm, unhurried, specific",
+    "avoid": [
+      "invented offers",
+      "unconfirmed events",
+      "superlatives like 'best in Hurghada'"
+    ],
+    "emoji": "max 1 per post",
+    "hashtags": "max 3, English",
+    "english_terms_in_arabic": "keep dish names in the original spelling"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "synthetic": true,
+  "client": "Friends Bar, Hurghada Marina",
+  "direction": "company-led: friends, sunset, evening atmosphere (proposal, not approved identity)",
+  "primary_language": "en",
+  "secondary_language": "ar-EG",
+  "arabic_register": "Egyptian colloquial",
+  "voice": {
+    "tone": "easy, playful, social",
+    "avoid": [
+      "invented offers",
+      "unconfirmed events",
+      "alcohol promotion claims beyond venue policy"
+    ],
+    "emoji": "max 2 per post",
+    "hashtags": "max 3, English",
+    "english_terms_in_arabic": "keep English words in Latin script if the venue sign uses them"
+  }
+}

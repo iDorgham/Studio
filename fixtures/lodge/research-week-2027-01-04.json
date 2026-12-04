@@ -1,0 +1,94 @@
+{
+  "synthetic": true,
+  "client": "lodge",
+  "week": "2027-01-04/2027-01-10",
+  "timezone": "Africa/Cairo",
+  "note": "All sources are FIXTURE entries. No real publisher, URL or finding is represented. They exist to exercise evidence states.",
+  "findings": [
+    {
+      "id": "R-01",
+      "category": "seasonal_events",
+      "finding": "Coptic Christmas falls on 7 Jan 2027 and is an Egyptian public holiday.",
+      "source": {
+        "title": "Fixture: national holiday calendar",
+        "publisher": "Example Government Portal (fixture)",
+        "locator": "FIXTURE-SRC-001"
+      },
+      "published": "2026-10-01",
+      "accessed": "2026-12-04",
+      "evidence_state": "verified",
+      "confidence": "high",
+      "caveat": "Greeting only; no venue offer implied.",
+      "suggested_action": "Greeting post on 7 Jan.",
+      "review_by": "2027-01-06"
+    },
+    {
+      "id": "R-02",
+      "category": "market_trends",
+      "finding": "Short slow-cook process videos are rising among restaurant accounts.",
+      "source": {
+        "title": "Fixture: industry note",
+        "publisher": "Example Marketing Blog (fixture)",
+        "locator": "FIXTURE-SRC-002"
+      },
+      "published": "unknown",
+      "accessed": "2026-12-04",
+      "evidence_state": "operator-provided",
+      "confidence": "low",
+      "caveat": "Signal, not proof it applies to this client.",
+      "suggested_action": "Test one process reel.",
+      "review_by": "2027-01-15"
+    },
+    {
+      "id": "R-03",
+      "category": "competitor_observations",
+      "finding": "A nearby venue posts weekly sunset content.",
+      "source": {
+        "title": "Fixture: public page observation",
+        "publisher": "Example Venue (fixture)",
+        "locator": "FIXTURE-SRC-003"
+      },
+      "published": "2026-09-12",
+      "accessed": "2026-12-04",
+      "evidence_state": "stale",
+      "confidence": "low",
+      "caveat": "Past review-by date; cannot support a factual claim.",
+      "suggested_action": "Hold.",
+      "review_by": "2026-11-30"
+    },
+    {
+      "id": "R-04",
+      "category": "seasonal_events",
+      "finding": "Marina event on 9 Jan (two sources disagree: 8 Jan vs 9 Jan).",
+      "source": {
+        "title": "Fixture: two notices",
+        "publisher": "Example Venue Notice A and B (fixture)",
+        "locator": "FIXTURE-SRC-004a / 004b"
+      },
+      "published": "2026-12-01",
+      "accessed": "2026-12-04",
+      "evidence_state": "conflicting",
+      "confidence": "low",
+      "caveat": "Material conflict: hold for operator decision. No post may state the date as fact.",
+      "suggested_action": "Ask the venue; use evergreen alternative.",
+      "review_by": "2027-01-05"
+    },
+    {
+      "id": "R-05",
+      "category": "client_performance",
+      "finding": "No aggregate results supplied.",
+      "source": {
+        "title": "n/a",
+        "publisher": "n/a",
+        "locator": "n/a"
+      },
+      "published": "unknown",
+      "accessed": "2026-12-04",
+      "evidence_state": "unverified-unavailable",
+      "confidence": "low",
+      "caveat": "P0 does not read social accounts. Category is unavailable.",
+      "suggested_action": "None.",
+      "review_by": null
+    }
+  ]
+}

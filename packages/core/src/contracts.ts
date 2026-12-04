@@ -24,7 +24,11 @@ export interface Finding {
   source: { title: string; publisher: string; locator: string }; published: string; accessed: string;
   caveat: string; suggestedAction: string; reviewBy: string | null; decision: Decision;
   decidedBy?: MemberId; decidedAt?: string; decisionNote?: string;
+  snapshot?: SourceSnapshot;
 }
+/** Excerpt of a fetched public page. Untrusted text: it is shown for review and never sent to a drafter. */
+export interface SourceSnapshot { url: string; fetchedAt: string; contentHash: string; excerpt: string; evidenceState: "unverified-unavailable" }
+export interface SourceFetcher { fetchSnapshot(url: string): Promise<SourceSnapshot> }
 export interface Approval {
   readonly id: string; readonly clientId: ClientId; readonly pieceId: string; readonly revisionId: string;
   readonly contentHash: string; readonly approvedBy: MemberId; readonly approvedAt: string; readonly policyVersion: string;
@@ -57,7 +61,7 @@ export interface SeedPiece { id: string; date: string; format: string; status: P
 export interface SeedFinding extends Omit<Finding, "decision" | "decidedBy" | "decidedAt" | "decisionNote"> {}
 export interface SeedClient { id: ClientId; label: string; brandGuide: string; pieces: SeedPiece[]; findings: SeedFinding[] }
 export interface SeedData { members: SeedMember[]; clients: SeedClient[] }
-export interface StudioDeps { clock: Clock; providers: Record<string, TextProvider>; seed: SeedData }
+export interface StudioDeps { clock: Clock; providers: Record<string, TextProvider>; seed: SeedData; fetcher?: SourceFetcher }
 
 export interface ScopedStudio {
   readonly clientId: ClientId;
@@ -69,6 +73,7 @@ export interface ScopedStudio {
     listFindings(): Finding[];
     addFinding(input: Partial<Omit<Finding, "id" | "decision">>): Finding;
     decide(findingId: string, decision: Exclude<Decision, "undecided">, note?: string): Finding;
+    fetchSource(input: { url: string; category: Finding["category"]; finding: string; title?: string; caveat?: string }): Promise<Finding>;
   };
   claims: { validate(claim: { text: string; evidenceIds: string[] }): { ok: boolean; reason?: "evidence_not_verified" | "evidence_missing" } };
   content: {

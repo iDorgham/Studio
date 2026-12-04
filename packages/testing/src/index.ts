@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createStudio } from "@studio/core";
 import type { MemberId, Fields, PieceStatus, SeedClient, SeedFinding, SeedPiece, Studio, TextProvider, TextRequest, ProposalEntry } from "@studio/core";
-import { validateProposal } from "@studio/adapters";
+import { buildFetcher, validateProposal, type FetchTransport } from "@studio/adapters";
 
 export type { TextRequest } from "@studio/core";
 export interface TestContext {
@@ -82,7 +82,7 @@ function fakeProvider(requests: TextRequest[], queue: unknown[]): TextProvider {
 
 /** Seeds: Dorgham (human, all approvals), clients "lodge" and "friends" loaded from fixtures/ (11 pieces each),
  *  Lodge research brief (R-01..R-05), a fake text adapter id "fake-text", a fake fetch transport. No agents registered. Clock default 2027-01-04T08:00:00+02:00. */
-export function createTestStudio(opts: { now?: string; providers?: Record<string, TextProvider> } = {}): TestContext {
+export function createTestStudio(opts: { now?: string; providers?: Record<string, TextProvider>; allowlist?: string[] } = {}): TestContext {
   let current = opts.now ?? "2027-01-04T08:00:00+02:00";
   const clock = { now: () => current, set(iso: string) { current = iso; } };
   const requests: TextRequest[] = [];
@@ -94,18 +94,25 @@ export function createTestStudio(opts: { now?: string; providers?: Record<string
     { id: "lodge", label: "The Lodge (synthetic)", brandGuide: brand("lodge"), pieces: loadPieces(fixture("lodge/pieces.csv")), findings: loadResearch(fixture("lodge/research-week-2027-01-04.json")) },
     { id: "friends", label: "Friends Bar (synthetic)", brandGuide: brand("friends"), pieces: loadPieces(fixture("friends/pieces.csv")), findings: [] },
   ];
-  const studio = createStudio({
-    clock,
-    providers: { "fake-text": fakeProvider(requests, queue), ...(opts.providers ?? {}) },
-    seed: { members: [{ id: "dorgham", name: "Dorgham" }], clients },
-  });
-
   const requestsLog: { method: string; url: string }[] = [];
   const responses = new Map<string, { status: number; body?: string; headers?: Record<string, string> }>();
   const fetchTransport = {
     requests: requestsLog,
     respond(url: string, r: { status: number; body?: string; headers?: Record<string, string> }) { responses.set(url, r); },
   };
+  const transport: FetchTransport = async (req) => {
+    requestsLog.push({ method: req.method, url: req.url });
+    const r = responses.get(req.url) ?? { status: 404 };
+    return { status: r.status, body: r.body ?? "", headers: r.headers ?? {} };
+  };
+  const fetcher = buildFetcher({ allowlist: opts.allowlist ?? ["venue.example"], maxBytes: 100_000, cacheTtlMs: 60_000, now: clock.now, transport });
+
+  const studio = createStudio({
+    clock,
+    providers: { "fake-text": fakeProvider(requests, queue), ...(opts.providers ?? {}) },
+    seed: { members: [{ id: "dorgham", name: "Dorgham" }], clients },
+    fetcher,
+  });
 
   return { studio, dorgham: "dorgham", clock, fakeText, fetchTransport };
 }

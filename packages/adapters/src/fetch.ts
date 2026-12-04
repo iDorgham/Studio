@@ -1,5 +1,13 @@
 import { FetchRefusedError, sha256Hex } from "@studio/core";
 
+/** Production transport: GET only, redirects returned to the fetcher (never followed here), 15 s timeout. */
+export const nodeTransport: FetchTransport = async ({ method, url }) => {
+  const res = await fetch(url, { method, redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "user-agent": "StudioP0/0.1" } });
+  const headers: Record<string, string> = {};
+  res.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
+  return { status: res.status, body: await res.text(), headers };
+};
+
 export interface FetchTransport { (req: { method: string; url: string }): Promise<{ status: number; body: string; headers: Record<string, string> }> }
 export interface Snapshot { url: string; fetchedAt: string; contentHash: string; excerpt: string; evidenceState: "unverified-unavailable" }
 interface Rule { type: "allow" | "disallow"; path: string }

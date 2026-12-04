@@ -111,6 +111,8 @@ export function createPublicFetcher(cfg: { allowlist: string[]; transport: Fetch
     let groups: Group[] = [];
     if (res.status === 200) groups = parseRobots(res.body);
     else if (res.status >= 500 || res.status === 429) throw new FetchRefusedError("robots_disallowed");
+    // Redirects are not followed here, so a redirected robots.txt is an unavailable policy: fail closed.
+    else if (res.status >= 300 && res.status < 400) throw new FetchRefusedError("robots_disallowed");
     robotsCache.set(origin, { groups, at: nowMs });
     return groups;
   }

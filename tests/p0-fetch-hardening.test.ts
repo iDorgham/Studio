@@ -296,3 +296,35 @@ describe("redirect destination robots policy", () => {
     expect(calls.filter((c) => isPolicyRead(c.url) && c.url.startsWith("https://relay.example")).length).toBe(1);
   });
 });
+
+// A redirected robots.txt is not followed, so it is an unavailable policy and fails closed.
+describe("robots.txt redirects fail closed", () => {
+  const routes = (robots: Canned): Record<string, Canned> => ({
+    "https://venue.example/robots.txt": { status: 200, body: "User-agent: *\nAllow: /" },
+    "https://venue.example/go": { status: 302, headers: { location: "https://venue.example/events-ok" } },
+    "https://venue.example/events-ok": { status: 200, body: "ok-venue" },
+    "https://relay.example/robots.txt": robots,
+    "https://relay.example/news": { status: 200, body: "relay-news" },
+    "https://venue.example/go-relay": { status: 302, headers: { location: "https://relay.example/news" } },
+  });
+  const make = (robots: Canned) => {
+    const t = routedTransport(routes(robots));
+    return { ...t, fetcher: createPublicFetcher({ allowlist: ["venue.example", "relay.example"], transport: t.transport, now: () => NOW, maxBytes: 100_000, cacheTtlMs: 60_000 }) };
+  };
+
+  it("a destination whose robots.txt redirects is refused and its page is never requested", async () => {
+    const { fetcher, calls } = make({ status: 301, headers: { location: "https://relay.example/elsewhere/robots.txt" } });
+    await expect(fetcher.fetchSnapshot("https://venue.example/go-relay")).rejects.toMatchObject({ reason: "robots_disallowed" });
+    expect(pageCalls(calls, "https://relay.example/news")).toBe(0);
+  });
+
+  it("the first origin's robots.txt redirect is refused and its page is never requested", async () => {
+    const t = routedTransport({
+      "https://venue.example/robots.txt": { status: 301, headers: { location: "https://venue.example/policy/robots.txt" } },
+      "https://venue.example/events-ok": { status: 200, body: "ok-venue" },
+    });
+    const fetcher = createPublicFetcher({ allowlist: ["venue.example"], transport: t.transport, now: () => NOW, maxBytes: 100_000, cacheTtlMs: 0 });
+    await expect(fetcher.fetchSnapshot("https://venue.example/events-ok")).rejects.toMatchObject({ reason: "robots_disallowed" });
+    expect(pageCalls(t.calls, "https://venue.example/events-ok")).toBe(0);
+  });
+});

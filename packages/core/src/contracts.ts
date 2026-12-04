@@ -27,7 +27,8 @@ export interface Finding {
   snapshot?: SourceSnapshot;
 }
 /** Excerpt of a fetched public page. Untrusted text: it is shown for review and never sent to a drafter. */
-export interface SourceSnapshot { url: string; fetchedAt: string; contentHash: string; excerpt: string; evidenceState: "unverified-unavailable" }
+/** url is the URL the operator requested; finalUrl is where the page was read from after the single allowed redirect (equal when there was none). */
+export interface SourceSnapshot { url: string; finalUrl: string; fetchedAt: string; contentHash: string; excerpt: string; evidenceState: "unverified-unavailable" }
 export interface SourceFetcher { fetchSnapshot(url: string): Promise<SourceSnapshot> }
 export interface Approval {
   readonly id: string; readonly clientId: ClientId; readonly pieceId: string; readonly revisionId: string;
@@ -59,7 +60,8 @@ export interface Clock { now(): string }
 export interface SeedMember { id: MemberId; name: string }
 export interface SeedPiece { id: string; date: string; format: string; status: PieceStatus; fields: Fields }
 export interface SeedFinding extends Omit<Finding, "decision" | "decidedBy" | "decidedAt" | "decisionNote"> {}
-export interface SeedClient { id: ClientId; label: string; brandGuide: string; pieces: SeedPiece[]; findings: SeedFinding[] }
+/** allowlist is the client's own list of hostnames it may be fetched from. Empty by default: nothing is fetched until a domain is added. */
+export interface SeedClient { id: ClientId; label: string; brandGuide: string; pieces: SeedPiece[]; findings: SeedFinding[]; allowlist?: string[] }
 export interface SeedData { members: SeedMember[]; clients: SeedClient[] }
 export interface StudioDeps { clock: Clock; providers: Record<string, TextProvider>; seed: SeedData; fetcher?: SourceFetcher }
 

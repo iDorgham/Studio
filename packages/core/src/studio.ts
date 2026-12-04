@@ -3,7 +3,7 @@ import type {
   Finding, MemberId, Modules, Piece, PieceStatus, Proposal, ProposalSet, Revision, ScopedStudio, SeedClient,
   StudioDeps, Studio, TextProvider, TextRequest, SourceSnapshot,
 } from "./contracts";
-import { ConflictError, CapabilityMissingError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
+import { ConflictError, CapabilityMissingError, FetchRefusedError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { canonicalJson, hashFields, sha256Hex } from "./hash";
 import { renderExportHtml } from "./export-html";
 
@@ -21,7 +21,7 @@ interface PieceState {
   latestRevisionId: string; approvedRevisionId: string | null; reopenedFields: FieldName[];
 }
 interface ClientState {
-  id: ClientId; label: string; brandGuide: string;
+  id: ClientId; label: string; brandGuide: string; allowlist: string[];
   pieces: Map<string, PieceState>; revisions: Map<string, Revision>; findings: Map<string, Finding>;
 }
 interface MemberState { id: MemberId; kind: "human" | "agent"; name: string; active: boolean; adapterId?: string; accountableMemberId?: MemberId }
@@ -57,7 +57,7 @@ export function createStudio(deps: StudioDeps): Studio {
   for (const c of deps.seed.clients) loadClient(c);
 
   function loadClient(c: SeedClient) {
-    const state: ClientState = { id: c.id, label: c.label, brandGuide: c.brandGuide, pieces: new Map(), revisions: new Map(), findings: new Map() };
+    const state: ClientState = { id: c.id, label: c.label, brandGuide: c.brandGuide, allowlist: (c.allowlist ?? []).map((h) => h.toLowerCase()), pieces: new Map(), revisions: new Map(), findings: new Map() };
     for (const p of c.pieces) {
       const rev = makeRevision(c.id, p.id, 1, p.fields, [], "system:fixture", "1970-01-01T00:00:00Z");
       state.revisions.set(rev.id, rev);
@@ -221,6 +221,10 @@ export function createStudio(deps: StudioDeps): Studio {
           for (const k of ["title", "caveat"] as const) if (input[k] !== undefined && !isText(input[k])) missing.push(k);
           if (missing.length) throw new ValidationError(missing, "Fetch needs a url, a finding and a category; optional title and caveat must be nonblank text");
           if (!deps.fetcher) throw new CapabilityMissingError("research.read");
+          let requestedHost: string;
+          try { requestedHost = new URL(input.url).hostname; } catch { throw new ValidationError(["url"], "Fetch needs a valid URL"); }
+          // Per-client allowlist, checked before any request. Exact host or subdomain only.
+          if (!c.allowlist.some((d) => requestedHost === d || requestedHost.endsWith("." + d))) throw new FetchRefusedError("domain_not_allowlisted");
           const snap = await deps.fetcher.fetchSnapshot(input.url); // refusals throw FetchRefusedError; nothing is saved
           const host = new URL(snap.url).hostname;
           const f = addFindingIn(c, {
@@ -424,7 +428,7 @@ export function createStudio(deps: StudioDeps): Studio {
     caveat: input.caveat!, suggestedAction: input.suggestedAction!, reviewBy: input.reviewBy ?? null, decision: "undecided",
   };
   // Store a frozen copy of exactly the snapshot fields, so later edits to the fetcher's object cannot change stored evidence.
-  const copy = snapshot && freeze({ url: snapshot.url, fetchedAt: snapshot.fetchedAt, contentHash: snapshot.contentHash, excerpt: snapshot.excerpt, evidenceState: snapshot.evidenceState });
+  const copy = snapshot && freeze({ url: snapshot.url, finalUrl: snapshot.finalUrl, fetchedAt: snapshot.fetchedAt, contentHash: snapshot.contentHash, excerpt: snapshot.excerpt, evidenceState: snapshot.evidenceState });
   const f: Finding = { ...built, ...(copy ? { snapshot: copy } : {}) };
     c.findings.set(f.id, f);
     return f;

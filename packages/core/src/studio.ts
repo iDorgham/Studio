@@ -213,9 +213,13 @@ export function createStudio(deps: StudioDeps): Studio {
         },
         async fetchSource(input) {
           requireActor(actor, clientId, "research.read");
-          const missing: string[] = (["url", "finding"] as const).filter((k) => !input[k]);
+          const isText = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+          const missing: string[] = [];
+          if (!isText(input.url)) missing.push("url");
+          if (!isText(input.finding)) missing.push("finding");
           if (!CATEGORIES.includes(input.category)) missing.push("category");
-          if (missing.length) throw new ValidationError(missing, "Fetch needs a url, a finding and a category");
+          for (const k of ["title", "caveat"] as const) if (input[k] !== undefined && !isText(input[k])) missing.push(k);
+          if (missing.length) throw new ValidationError(missing, "Fetch needs a url, a finding and a category; optional title and caveat must be nonblank text");
           if (!deps.fetcher) throw new CapabilityMissingError("research.read");
           const snap = await deps.fetcher.fetchSnapshot(input.url); // refusals throw FetchRefusedError; nothing is saved
           const host = new URL(snap.url).hostname;
@@ -419,7 +423,9 @@ export function createStudio(deps: StudioDeps): Studio {
     confidence: input.confidence!, source: { title: src!.title!, publisher: src!.publisher!, locator: src!.locator! }, published: input.published ?? "unknown", accessed: input.accessed!,
     caveat: input.caveat!, suggestedAction: input.suggestedAction!, reviewBy: input.reviewBy ?? null, decision: "undecided",
   };
-  const f: Finding = { ...built, ...(snapshot ? { snapshot } : {}) };
+  // Store a frozen copy of exactly the snapshot fields, so later edits to the fetcher's object cannot change stored evidence.
+  const copy = snapshot && freeze({ url: snapshot.url, fetchedAt: snapshot.fetchedAt, contentHash: snapshot.contentHash, excerpt: snapshot.excerpt, evidenceState: snapshot.evidenceState });
+  const f: Finding = { ...built, ...(copy ? { snapshot: copy } : {}) };
     c.findings.set(f.id, f);
     return f;
   }

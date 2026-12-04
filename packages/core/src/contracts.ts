@@ -71,7 +71,7 @@ export interface ScopedStudio {
   saveRevision(pieceId: string, input: { baseRevisionId: string; fields: Partial<Fields>; insightIds?: string[] }): Revision;
   research: {
     listFindings(): Finding[];
-    addFinding(input: Partial<Omit<Finding, "id" | "decision">>): Finding;
+    addFinding(input: Partial<Omit<Finding, "id" | "decision" | "snapshot">>): Finding;
     decide(findingId: string, decision: Exclude<Decision, "undecided">, note?: string): Finding;
     fetchSource(input: { url: string; category: Finding["category"]; finding: string; title?: string; caveat?: string }): Promise<Finding>;
   };

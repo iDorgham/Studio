@@ -1,47 +1,101 @@
 import { FetchRefusedError, sha256Hex } from "@studio/core";
 
-/** Production transport: GET only, redirects returned to the fetcher (never followed here), 15 s timeout. */
-export const nodeTransport: FetchTransport = async ({ method, url }) => {
-  const res = await fetch(url, { method, redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "user-agent": "StudioP0/0.1" } });
-  const headers: Record<string, string> = {};
-  res.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
-  return { status: res.status, body: await res.text(), headers };
-};
-
 export interface FetchTransport { (req: { method: string; url: string }): Promise<{ status: number; body: string; headers: Record<string, string> }> }
 export interface Snapshot { url: string; fetchedAt: string; contentHash: string; excerpt: string; evidenceState: "unverified-unavailable" }
 interface Rule { type: "allow" | "disallow"; path: string }
+interface Group { agents: string[]; rules: Rule[] }
+
+/** Product token this fetcher identifies as. robots.txt groups are matched against it case-insensitively. */
+export const ROBOTS_PRODUCT_TOKEN = "StudioP0";
+export const USER_AGENT = "StudioP0/0.1";
+
+export interface NodeTransportOptions { maxBytes: number; timeoutMs?: number; fetchImpl?: typeof fetch }
+
+/** Production transport: GET only, redirects returned to the fetcher (never followed here). Reads the body as a stream
+ *  and stops at maxBytes, so an oversized page is never retained. Timeout is enforced by the abort signal. */
+export function createNodeTransport(opts: NodeTransportOptions): FetchTransport {
+  const doFetch = opts.fetchImpl ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 15_000;
+  return async ({ method, url }) => {
+    const res = await doFetch(url, { method, redirect: "manual", signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": USER_AGENT } });
+    const headers: Record<string, string> = {};
+    res.headers.forEach((v, k) => { headers[k.toLowerCase()] = v; });
+    if (!res.body) return { status: res.status, body: "", headers };
+    const declared = res.headers.get("content-length");
+    if (declared !== null && Number(declared) > opts.maxBytes) {
+      await res.body.cancel();
+      throw new FetchRefusedError("too_large");
+    }
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > opts.maxBytes) {
+        await reader.cancel();
+        throw new FetchRefusedError("too_large");
+      }
+      chunks.push(value);
+    }
+    return { status: res.status, body: Buffer.concat(chunks).toString("utf8"), headers };
+  };
+}
 
 const LOGIN_PATH = /(^|\/)(login|log-in|signin|sign-in|auth)(\/|$|\?)/i;
 
-function parseRobots(body: string): Rule[] {
-  const rules: Rule[] = [];
-  let applies = false;
+/** RFC 9309 grouping: consecutive user-agent lines form one group; a user-agent line after rules starts a new group. */
+function parseRobots(body: string): Group[] {
+  const groups: Group[] = [];
+  let current: Group | undefined;
+  let sawRule = false;
   for (const raw of body.split(/\r?\n/)) {
     const line = raw.replace(/#.*$/, "").trim();
     const idx = line.indexOf(":");
     if (idx < 0) continue;
     const key = line.slice(0, idx).trim().toLowerCase();
     const value = line.slice(idx + 1).trim();
-    if (key === "user-agent") applies = value === "*";
-    else if (applies && (key === "allow" || key === "disallow") && value !== "") rules.push({ type: key, path: value });
+    if (key === "user-agent") {
+      if (!current || sawRule) {
+        current = { agents: [], rules: [] };
+        groups.push(current);
+        sawRule = false;
+      }
+      current.agents.push(value.toLowerCase());
+    } else if ((key === "allow" || key === "disallow") && current) {
+      sawRule = true;
+      if (value !== "") current.rules.push({ type: key === "allow" ? "allow" : "disallow", path: value });
+    }
   }
-  return rules;
+  return groups;
 }
 
-/** Longest matching rule wins; on a tie, allow. */
+/** Groups naming our product token win; their rules are merged. Otherwise the "*" groups apply. */
+function rulesFor(groups: Group[], token: string): Rule[] {
+  const t = token.toLowerCase();
+  const specific = groups.filter((g) => g.agents.includes(t));
+  const chosen = specific.length ? specific : groups.filter((g) => g.agents.includes("*"));
+  return chosen.flatMap((g) => g.rules);
+}
+
+/** Longest match wins. A tie resolves to disallow. A disallow with "*" or "$" is treated as its literal prefix (blocks more);
+ *  an allow with "*" or "$" is ignored (allows less). These are the conservative readings for unsupported patterns. */
 function robotsAllows(rules: Rule[], path: string): boolean {
-  let best: Rule | undefined;
+  let best: { type: "allow" | "disallow"; len: number } | undefined;
   for (const r of rules) {
-    if (!path.startsWith(r.path)) continue;
-    if (!best || r.path.length > best.path.length || (r.path.length === best.path.length && r.type === "allow")) best = r;
+    const prefix = r.path.replace(/[*$].*$/, "");
+    if (r.type === "allow" && /[*$]/.test(r.path)) continue;
+    if (!path.startsWith(prefix)) continue;
+    const len = prefix.length;
+    if (!best || len > best.len || (len === best.len && r.type === "disallow")) best = { type: r.type, len };
   }
   return !best || best.type === "allow";
 }
 
 export function createPublicFetcher(cfg: { allowlist: string[]; transport: FetchTransport; now: () => string; maxBytes: number; cacheTtlMs: number }) {
   const cache = new Map<string, { snap: Snapshot; at: number }>();
-  const robotsCache = new Map<string, { rules: Rule[]; at: number }>();
+  const robotsCache = new Map<string, { groups: Group[]; at: number }>();
 
   const allowedHost = (host: string) => cfg.allowlist.some((d) => host === d || host.endsWith("." + d));
 
@@ -50,15 +104,15 @@ export function createPublicFetcher(cfg: { allowlist: string[]; transport: Fetch
     if (u.username || u.password || !allowedHost(u.hostname)) throw new FetchRefusedError("domain_not_allowlisted");
   }
 
-  async function robotsFor(origin: string, nowMs: number): Promise<Rule[]> {
+  async function robotsFor(origin: string, nowMs: number): Promise<Group[]> {
     const hit = robotsCache.get(origin);
-    if (hit && nowMs - hit.at < cfg.cacheTtlMs) return hit.rules;
+    if (hit && nowMs - hit.at < cfg.cacheTtlMs) return hit.groups;
     const res = await cfg.transport({ method: "GET", url: `${origin}/robots.txt` });
-    let rules: Rule[] = [];
-    if (res.status === 200) rules = parseRobots(res.body);
+    let groups: Group[] = [];
+    if (res.status === 200) groups = parseRobots(res.body);
     else if (res.status >= 500 || res.status === 429) throw new FetchRefusedError("robots_disallowed");
-    robotsCache.set(origin, { rules, at: nowMs });
-    return rules;
+    robotsCache.set(origin, { groups, at: nowMs });
+    return groups;
   }
 
   async function fetchSnapshot(url: string): Promise<Snapshot> {
@@ -69,8 +123,8 @@ export function createPublicFetcher(cfg: { allowlist: string[]; transport: Fetch
 
     const u = new URL(url);
     checkUrl(u);
-    const rules = await robotsFor(u.origin, nowMs);
-    if (!robotsAllows(rules, u.pathname + u.search)) throw new FetchRefusedError("robots_disallowed");
+    const groups = await robotsFor(u.origin, nowMs);
+    if (!robotsAllows(rulesFor(groups, ROBOTS_PRODUCT_TOKEN), u.pathname + u.search)) throw new FetchRefusedError("robots_disallowed");
 
     let res = await cfg.transport({ method: "GET", url: u.href });
     if (res.status >= 300 && res.status < 400) {

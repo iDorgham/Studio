@@ -1,6 +1,6 @@
 # Social Media Automation Studio
 
-![Status](https://img.shields.io/badge/status-P0%20in%20progress-orange)
+![Status](https://img.shields.io/badge/status-P0%20implemented-brightgreen)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-26-339933?logo=nodedotjs&logoColor=white)
 ![pnpm](https://img.shields.io/badge/pnpm-workspaces-F69220?logo=pnpm&logoColor=white)
@@ -10,7 +10,7 @@
 
 An internal studio for planning, drafting and approving weekly social media content for small hospitality clients. An AI-assisted team drafts; a human approves; the client decides; nothing goes out without an exact, recorded approval.
 
-> **Status:** workspace, specs and synthetic fixtures are done. P0 implementation is in progress on the `step-3-p0-impl` branch. There is no web UI yet.
+> **Status:** workspace, specs, synthetic fixtures and the P0 implementation are done. The suite runs in CI on pull requests. There is no web UI yet.
 
 ---
 
@@ -156,7 +156,7 @@ pnpm test:watch
 pnpm typecheck
 ```
 
-> **Expected state right now:** the acceptance tests are red by design. Every entry point in `@studio/core`, `@studio/adapters` and `@studio/testing` throws `NOT_IMPLEMENTED` until the P0 implementation lands. A failing run is correct at this stage. Do not weaken a test to make it pass.
+> **Expected state:** the suite is green on `main`. P0 is implemented and the acceptance tests pass. A failing run is a regression. Do not weaken a test to make it pass.
 
 ---
 
@@ -202,7 +202,7 @@ The Playwright suite and the real Claude CLI call are out of scope for Step 3.
 - [x] Implementation handoff for Step 3
 - [ ] Approve the stack (recommended: TypeScript web app, SQLite behind a repository interface, one server-side data-access layer that enforces client scope)
 - [ ] Approve the two P0 exceptions: configurable text provider and allowlisted public fetch
-- [ ] Implement P0 until `pnpm test` is fully green (in progress on `step-3-p0-impl`)
+- [x] Implement P0 until `pnpm test` is fully green (merged in PR #2)
 - [ ] Web UI for the P0 walkthrough, with Playwright acceptance
 - [ ] Record the spreadsheet baseline for one real week
 - [ ] Post-P0 phases (see PRD v1.1)

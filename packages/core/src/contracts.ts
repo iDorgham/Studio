@@ -1,4 +1,4 @@
-// P0 domain contracts. Types only; behavior is specified by tests/. Implementation is step 3.
+// P0 domain contracts. Types only at the boundary; behaviour lives in studio.ts and is specified by tests/.
 export type ClientId = string;
 export type MemberId = string;
 export type Capability = "research.read" | "content.draft" | "media.generate"; // P0 cap: exactly these three
@@ -23,7 +23,7 @@ export interface Finding {
   finding: string; evidenceState: EvidenceState; confidence: "high" | "medium" | "low";
   source: { title: string; publisher: string; locator: string }; published: string; accessed: string;
   caveat: string; suggestedAction: string; reviewBy: string | null; decision: Decision;
-  decidedBy?: MemberId; decidedAt?: string;
+  decidedBy?: MemberId; decidedAt?: string; decisionNote?: string;
 }
 export interface Approval {
   readonly id: string; readonly clientId: ClientId; readonly pieceId: string; readonly revisionId: string;
@@ -45,6 +45,19 @@ export interface ExportPack {
 }
 export interface ModuleState { enabled: boolean; reason: "active_holder" | "no_active_holder"; available: boolean }
 export interface Modules { research: ModuleState; content: ModuleState; media: ModuleState }
+
+/** The text provider port. Implementations validate model output (adapters validateProposal) before returning. */
+export interface TextRequest { instructions: string; untrustedData: string[]; targets: { pieceId: string; fields: (keyof Fields)[] }[]; insightIds: string[] }
+export interface ProposalEntry { pieceId: string; fields: Partial<Fields> }
+export interface TextProvider { generate(req: TextRequest): Promise<ProposalEntry[]> }
+export interface Clock { now(): string }
+
+export interface SeedMember { id: MemberId; name: string }
+export interface SeedPiece { id: string; date: string; format: string; status: PieceStatus; fields: Fields }
+export interface SeedFinding extends Omit<Finding, "decision" | "decidedBy" | "decidedAt" | "decisionNote"> {}
+export interface SeedClient { id: ClientId; label: string; brandGuide: string; pieces: SeedPiece[]; findings: SeedFinding[] }
+export interface SeedData { members: SeedMember[]; clients: SeedClient[] }
+export interface StudioDeps { clock: Clock; providers: Record<string, TextProvider>; seed: SeedData }
 
 export interface ScopedStudio {
   readonly clientId: ClientId;
@@ -80,4 +93,3 @@ export interface Studio {
   modules(actor: MemberId, clientId: ClientId): Modules;
   externalEffects(): readonly { kind: "publish" | "paid_request" | "client_message" | "account_connect"; at: string }[];
 }
-export type StudioDeps = Record<string, unknown>;

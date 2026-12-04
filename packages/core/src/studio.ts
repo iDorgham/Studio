@@ -1,0 +1,471 @@
+import type {
+  Approval, Capability, ClientDecision, ClientId, Comment, Decision, EvidenceState, ExportPack, Fields, FieldName,
+  Finding, MemberId, Modules, Piece, PieceStatus, Proposal, ProposalSet, Revision, ScopedStudio, SeedClient,
+  StudioDeps, Studio, TextProvider, TextRequest,
+} from "./contracts";
+import { ConflictError, CapabilityMissingError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
+import { canonicalJson, hashFields, sha256Hex } from "./hash";
+import { renderExportHtml } from "./export-html";
+
+const FIELDS: FieldName[] = ["title", "caption_en", "caption_ar"];
+const CAPABILITIES: Capability[] = ["research.read", "content.draft", "media.generate"];
+const CATEGORIES = ["market_trends", "seasonal_events", "competitor_observations", "client_performance"];
+const EVIDENCE = ["verified", "operator-provided", "conflicting", "stale", "unverified-unavailable"];
+const CONFIDENCE = ["high", "medium", "low"];
+const CHANNELS = ["whatsapp", "email", "call"];
+const OUTCOMES = ["approved", "changes_requested", "no_response"];
+const LIVE_STATUSES: PieceStatus[] = ["approved", "in_review", "changes_requested"];
+
+interface PieceState {
+  id: string; clientId: ClientId; date: string; format: string; status: PieceStatus;
+  latestRevisionId: string; approvedRevisionId: string | null; reopenedFields: FieldName[];
+}
+interface ClientState {
+  id: ClientId; label: string; brandGuide: string;
+  pieces: Map<string, PieceState>; revisions: Map<string, Revision>; findings: Map<string, Finding>;
+}
+interface MemberState { id: MemberId; kind: "human" | "agent"; name: string; active: boolean; adapterId?: string; accountableMemberId?: MemberId }
+interface Grant { memberId: MemberId; capability: Capability; clientId: ClientId }
+interface ProposalState { proposal: Proposal; clientId: ClientId }
+
+const addDays = (iso: string, n: number) => {
+  const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10);
+};
+const freeze = <T extends object>(o: T): T => Object.freeze(o);
+const definedFields = (f: Partial<Fields>): Partial<Fields> => {
+  const out: Record<string, string> = {};
+  for (const k of Object.keys(f) as FieldName[]) { const v = f[k]; if (v !== undefined) out[k] = v as string; }
+  return out as Partial<Fields>;
+};
+
+export function createStudio(deps: StudioDeps): Studio {
+  let counter = 0;
+  const nextId = (prefix: string) => `${prefix}-${++counter}`;
+  const now = () => deps.clock.now();
+  const today = () => now().slice(0, 10);
+
+  const members = new Map<MemberId, MemberState>();
+  const clients = new Map<ClientId, ClientState>();
+  const grants: Grant[] = [];
+  const approvals: Approval[] = [];
+  const decisions: ClientDecision[] = [];
+  const arabicReviewed = new Set<string>();
+  const proposals = new Map<string, ProposalState>();
+
+  // ---- seed ----
+  for (const m of deps.seed.members) members.set(m.id, { id: m.id, kind: "human", name: m.name, active: true });
+  for (const c of deps.seed.clients) loadClient(c);
+
+  function loadClient(c: SeedClient) {
+    const state: ClientState = { id: c.id, label: c.label, brandGuide: c.brandGuide, pieces: new Map(), revisions: new Map(), findings: new Map() };
+    for (const p of c.pieces) {
+      const rev = makeRevision(c.id, p.id, 1, p.fields, [], "system:fixture", "1970-01-01T00:00:00Z");
+      state.revisions.set(rev.id, rev);
+      state.pieces.set(p.id, { id: p.id, clientId: c.id, date: p.date, format: p.format, status: p.status, latestRevisionId: rev.id, approvedRevisionId: null, reopenedFields: [] });
+    }
+    for (const f of c.findings) state.findings.set(f.id, { ...f, decision: "undecided" });
+    clients.set(c.id, state);
+  }
+
+  function makeRevision(clientId: ClientId, pieceId: string, number: number, fields: Partial<Fields>, insightIds: string[], by: MemberId, at: string): Revision {
+    const f = definedFields(fields) as Fields;
+    return freeze({
+      id: nextId("REV"), pieceId, clientId, number, fields: freeze({ ...f }), contentHash: hashFields(f),
+      insightIds: freeze([...insightIds]) as string[], createdBy: by, createdAt: at, arabicReviewed: false,
+    });
+  }
+
+  // ---- scope and authority ----
+  const member = (id: MemberId): MemberState => {
+    const m = members.get(id);
+    if (!m) throw new NotFoundError();
+    return m;
+  };
+  const isHuman = (id: MemberId) => member(id).kind === "human";
+  const isMember = (id: MemberId, clientId: ClientId) =>
+    members.has(id) && clients.has(clientId) && (isHuman(id) || grants.some((g) => g.memberId === id && g.clientId === clientId));
+  function scopeClient(actor: MemberId, clientId: ClientId): ClientState {
+    if (!members.has(actor) || !isMember(actor, clientId)) throw new NotFoundError();
+    return clients.get(clientId)!;
+  }
+  const scopePiece = (c: ClientState, pieceId: string): PieceState => {
+    const p = c.pieces.get(pieceId);
+    if (!p) throw new NotFoundError();
+    return p;
+  };
+  const scopeRevision = (c: ClientState, id: string): Revision => {
+    const r = c.revisions.get(id);
+    if (!r) throw new NotFoundError();
+    return r;
+  };
+  const requireHuman = (actor: MemberId) => { if (!isHuman(actor)) throw new ForbiddenError("Only a human can do this"); };
+  const actorHas = (actor: MemberId, clientId: ClientId, cap: Capability) =>
+    isHuman(actor) || grants.some((g) => g.memberId === actor && g.clientId === clientId && g.capability === cap && member(actor).active);
+  const requireActor = (actor: MemberId, clientId: ClientId, cap: Capability) => {
+    if (!actorHas(actor, clientId, cap)) throw new ForbiddenError(`Actor lacks ${cap}`);
+  };
+  const holders = (clientId: ClientId, cap: Capability): MemberState[] =>
+    grants.filter((g) => g.clientId === clientId && g.capability === cap)
+      .map((g) => members.get(g.memberId)!).filter((m, i, a) => m.active && a.indexOf(m) === i);
+  const requireModule = (clientId: ClientId, cap: Capability) => {
+    if (holders(clientId, cap).length === 0) throw new CapabilityMissingError(cap);
+  };
+  const providerFor = (clientId: ClientId, cap: Capability): TextProvider => {
+    const h = holders(clientId, cap)[0];
+    const provider = h?.adapterId ? deps.providers[h.adapterId] : undefined;
+    if (!provider) throw new CapabilityMissingError(cap);
+    return provider;
+  };
+
+  // ---- research ----
+  function effectiveState(f: Finding): EvidenceState {
+    if (f.evidenceState === "verified" && f.reviewBy && today() > f.reviewBy) return "stale";
+    return f.evidenceState;
+  }
+  const findingView = (f: Finding): Finding => freeze({ ...f, evidenceState: effectiveState(f) });
+
+  // ---- revisions ----
+  const revisionView = (c: ClientState, r: Revision): Revision => freeze({ ...r, arabicReviewed: arabicReviewed.has(r.id) });
+  const pieceView = (p: PieceState): Piece => freeze({ ...p, reopenedFields: freeze([...p.reopenedFields]) as FieldName[] });
+
+  function saveInternal(c: ClientState, ps: PieceState, actor: MemberId, input: { baseRevisionId: string; fields: Partial<Fields>; insightIds?: string[] }): Revision {
+    const latest = c.revisions.get(ps.latestRevisionId)!;
+    if (input.baseRevisionId !== latest.id) throw new ConflictError("Base revision is not the latest; reload before saving");
+    const bad = Object.keys(input.fields).filter((k) => !FIELDS.includes(k as FieldName));
+    if (bad.length) throw new ValidationError(bad, "Unknown field");
+    for (const k of Object.keys(input.fields) as FieldName[]) {
+      const v = input.fields[k];
+      if (v !== undefined && typeof v !== "string") throw new ValidationError([k], "Field must be text");
+    }
+    if (ps.status === "changes_requested") {
+      const outside = Object.keys(input.fields).filter((k) => input.fields[k as FieldName] !== undefined && !ps.reopenedFields.includes(k as FieldName));
+      if (outside.length) throw new ValidationError(outside, "Only the reopened fields can change");
+    }
+    const merged: Partial<Fields> = { ...latest.fields, ...definedFields(input.fields) };
+    if (merged.caption_ar === "") delete merged.caption_ar;
+    if (hashFields(merged) === latest.contentHash) return revisionView(c, latest); // no-op
+    const rev = makeRevision(c.id, ps.id, latest.number + 1, merged, input.insightIds ?? [], actor, now());
+    c.revisions.set(rev.id, rev);
+    ps.latestRevisionId = rev.id;
+    if (LIVE_STATUSES.includes(ps.status)) ps.status = "in_review";
+    ps.reopenedFields = [];
+    return revisionView(c, rev);
+  }
+
+  // ---- export ----
+  const inWeek = (date: string, weekStart: string) => date >= weekStart && date <= addDays(weekStart, 6);
+
+  function buildPack(c: ClientState, weekStart: string): ExportPack {
+    const rows: ExportPack["manifest"]["revisions"] = [];
+    const skipped: ExportPack["manifest"]["skipped"] = [];
+    const week = [...c.pieces.values()].filter((p) => inWeek(p.date, weekStart)).sort((a, b) => a.id.localeCompare(b.id));
+    for (const p of week) {
+      if (p.status === "blocked") { skipped.push({ pieceId: p.id, reason: "blocked" }); continue; }
+      if (p.status !== "approved" || p.approvedRevisionId === null || p.approvedRevisionId !== p.latestRevisionId) {
+        skipped.push({ pieceId: p.id, reason: "not_approved" }); continue;
+      }
+      const rev = c.revisions.get(p.latestRevisionId)!;
+      const approval = [...approvals].reverse().find((a) => a.revisionId === rev.id);
+      const decision = approval ? [...decisions].reverse().find((d) => d.approvalId === approval.id) : undefined;
+      rows.push({
+        pieceId: p.id, revisionId: rev.id, contentHash: rev.contentHash, status: "approved",
+        fields: { ...rev.fields }, insightIds: [...rev.insightIds], evidence: [...rev.insightIds],
+        ...(decision ? { clientDecisionId: decision.id } : {}),
+      });
+    }
+    const packHash = sha256Hex(canonicalJson({ clientId: c.id, weekStart, revisions: rows, skipped }));
+    const manifest: ExportPack["manifest"] = { clientId: c.id, weekStart, timezone: "Africa/Cairo", packHash, revisions: rows, skipped };
+    const pack: ExportPack = { manifest, files: {} };
+    pack.files = {
+      "manifest.json": JSON.stringify(manifest, null, 2) + "\n",
+      "index.html": renderExportHtml({ manifest, files: {} }),
+    };
+    return pack;
+  }
+
+  // ---- scoped view ----
+  function buildScoped(actor: MemberId, c: ClientState): ScopedStudio {
+    const clientId = c.id;
+    const pieces = () => [...c.pieces.values()].sort((a, b) => a.id.localeCompare(b.id));
+
+    const runProvider = async (cap: Capability, req: TextRequest) => {
+      const provider = providerFor(clientId, cap);
+      return provider.generate(req);
+    };
+
+    return {
+      clientId,
+      listPieces(weekStart?: string) {
+        return pieces().filter((p) => !weekStart || inWeek(p.date, weekStart)).map(pieceView);
+      },
+      getPiece(id) { return pieceView(scopePiece(c, id)); },
+      getRevision(id) { return revisionView(c, scopeRevision(c, id)); },
+      saveRevision(pieceId, input) {
+        requireActor(actor, clientId, "content.draft");
+        const ps = scopePiece(c, pieceId);
+        return saveInternal(c, ps, actor, input);
+      },
+      research: {
+        listFindings() { return [...c.findings.values()].map(findingView); },
+        addFinding(input) {
+          requireActor(actor, clientId, "research.read");
+          const required = ["category", "finding", "source", "accessed", "evidenceState", "confidence", "caveat", "suggestedAction"] as const;
+          const missing: string[] = required.filter((k) => input[k] === undefined || input[k] === "" || input[k] === null);
+          const src = input.source as Partial<Finding["source"]> | undefined;
+          if (src && (!src.title || !src.publisher || !src.locator)) missing.push("source");
+          if (input.category && !CATEGORIES.includes(input.category)) missing.push("category");
+          if (input.evidenceState && !EVIDENCE.includes(input.evidenceState)) missing.push("evidenceState");
+          if (input.confidence && !CONFIDENCE.includes(input.confidence)) missing.push("confidence");
+          if (missing.length) throw new ValidationError([...new Set(missing)], "Finding is missing required citation fields");
+          const f: Finding = {
+            id: nextId("F"), category: input.category!, finding: input.finding!, evidenceState: input.evidenceState!,
+            confidence: input.confidence!, source: { title: src!.title!, publisher: src!.publisher!, locator: src!.locator! }, published: input.published ?? "unknown", accessed: input.accessed!,
+            caveat: input.caveat!, suggestedAction: input.suggestedAction!, reviewBy: input.reviewBy ?? null, decision: "undecided",
+          };
+          c.findings.set(f.id, f);
+          return findingView(f);
+        },
+        decide(findingId, decision, note) {
+          requireHuman(actor);
+          const f = c.findings.get(findingId);
+          if (!f) throw new NotFoundError();
+          f.decision = decision;
+          f.decidedBy = actor;
+          f.decidedAt = now();
+          if (note !== undefined) f.decisionNote = note;
+          return findingView(f);
+        },
+      },
+      claims: {
+        validate({ evidenceIds }) {
+          if (evidenceIds.length === 0) return { ok: false, reason: "evidence_missing" as const };
+          for (const id of evidenceIds) {
+            const f = c.findings.get(id);
+            if (!f) return { ok: false, reason: "evidence_missing" as const };
+            if (effectiveState(f) !== "verified") return { ok: false, reason: "evidence_not_verified" as const };
+          }
+          return { ok: true };
+        },
+      },
+      content: {
+        async draftWeek({ weekStart }) {
+          requireModule(clientId, "content.draft");
+          const accepted = [...c.findings.values()].filter((f) => f.decision === "accepted");
+          const acceptedIds = accepted.map((f) => f.id);
+          const targets = pieces()
+            .filter((p) => inWeek(p.date, weekStart) && p.status === "draft")
+            .map((p) => ({ pieceId: p.id, fields: ["caption_en", "caption_ar"] as (keyof Fields)[] }));
+          if (targets.length === 0) return [];
+          const req: TextRequest = {
+            instructions: draftInstructions(c),
+            untrustedData: accepted.map((f) => `${f.id}: ${f.finding} [state: ${effectiveState(f)}; confidence: ${f.confidence}] caveat: ${f.caveat}`),
+            targets,
+            insightIds: acceptedIds,
+          };
+          const entries = await runProvider("content.draft", req);
+          const created: Revision[] = [];
+          for (const e of entries) {
+            const ps = scopePiece(c, e.pieceId);
+            created.push(saveInternal(c, ps, actor, { baseRevisionId: ps.latestRevisionId, fields: e.fields, insightIds: acceptedIds }));
+          }
+          return created;
+        },
+        async applyComments(comments: Comment[]): Promise<ProposalSet> {
+          requireModule(clientId, "content.draft");
+          comments.forEach((cm) => {
+            scopePiece(c, cm.pieceId);
+            if (!FIELDS.includes(cm.field)) throw new ValidationError([cm.field], "Unknown field");
+          });
+          const groups = new Map<string, number[]>();
+          comments.forEach((cm, i) => {
+            const k = `${cm.pieceId}\u0000${cm.field}`;
+            groups.set(k, [...(groups.get(k) ?? []), i]);
+          });
+          const conflicts: ProposalSet["conflicts"] = [];
+          const conflicted = new Set<string>();
+          for (const [k, idx] of groups) {
+            if (idx.length > 1) {
+              const [pieceId, field] = k.split("\u0000") as [string, FieldName];
+              conflicts.push({ pieceId, field, commentIndexes: idx });
+              conflicted.add(k);
+            }
+          }
+          const targetMap = new Map<string, (keyof Fields)[]>();
+          for (const k of groups.keys()) {
+            if (conflicted.has(k)) continue;
+            const [pieceId, field] = k.split("\u0000") as [string, keyof Fields];
+            targetMap.set(pieceId, [...(targetMap.get(pieceId) ?? []), field]);
+          }
+          const targets = [...targetMap].map(([pieceId, fields]) => ({ pieceId, fields }));
+          if (targets.length === 0) return { proposals: [], conflicts };
+          const current = (pieceId: string, field: keyof Fields) => (c.revisions.get(scopePiece(c, pieceId).latestRevisionId)!.fields[field] ?? "");
+          const req: TextRequest = {
+            instructions: draftInstructions(c),
+            untrustedData: [
+              ...comments.map((cm) => `Comment on ${cm.pieceId} ${cm.field}: ${cm.instruction}`),
+              ...targets.flatMap((t) => t.fields.map((f) => `Current ${t.pieceId} ${f}: ${current(t.pieceId, f)}`)),
+            ],
+            targets,
+            insightIds: [],
+          };
+          const entries = await runProvider("content.draft", req);
+          const out: Proposal[] = [];
+          for (const e of entries) {
+            for (const [field, after] of Object.entries(e.fields) as [FieldName, string][]) {
+              if (conflicted.has(`${e.pieceId}\u0000${field}`)) continue;
+              const p: Proposal = { id: nextId("P"), pieceId: e.pieceId, field, before: current(e.pieceId, field), after };
+              proposals.set(p.id, { proposal: p, clientId });
+              out.push(p);
+            }
+          }
+          return { proposals: out, conflicts };
+        },
+        acceptProposal(proposalId) {
+          requireModule(clientId, "content.draft");
+          const st = proposals.get(proposalId);
+          if (!st || st.clientId !== clientId) throw new NotFoundError();
+          const p = st.proposal;
+          const ps = scopePiece(c, p.pieceId);
+          const latest = c.revisions.get(ps.latestRevisionId)!;
+          if ((latest.fields[p.field] ?? "") !== p.before) throw new ConflictError("Proposal is stale; the field changed");
+          const rev = saveInternal(c, ps, actor, { baseRevisionId: latest.id, fields: { [p.field]: p.after }, insightIds: [...latest.insightIds] });
+          proposals.delete(proposalId);
+          return rev;
+        },
+      },
+      arabic: {
+        markReviewed(revisionId) {
+          requireHuman(actor);
+          const r = scopeRevision(c, revisionId);
+          const ps = scopePiece(c, r.pieceId);
+          if (!r.fields.caption_ar) throw new ValidationError(["caption_ar"], "No Arabic text to review");
+          if (ps.latestRevisionId !== r.id) throw new ConflictError("Only the latest revision can be reviewed");
+          arabicReviewed.add(r.id);
+          return revisionView(c, r);
+        },
+      },
+      approvals: {
+        approve(pieceId, revisionId) {
+          const ps = scopePiece(c, pieceId);
+          const r = scopeRevision(c, revisionId);
+          if (r.pieceId !== pieceId) throw new NotFoundError();
+          requireHuman(actor);
+          const existing = approvals.find((a) => a.pieceId === pieceId && a.revisionId === revisionId);
+          if (existing && ps.approvedRevisionId === revisionId && ps.status === "approved") return existing;
+          if (ps.status === "blocked") throw new ConflictError("Blocked piece cannot be approved");
+          if (ps.latestRevisionId !== revisionId) throw new ConflictError("Only the latest revision can be approved");
+          const a: Approval = freeze({
+            id: nextId("APR"), clientId, pieceId, revisionId, contentHash: r.contentHash,
+            approvedBy: actor, approvedAt: now(), policyVersion: "p0-1",
+          });
+          approvals.push(a);
+          ps.status = "approved";
+          ps.approvedRevisionId = revisionId;
+          ps.reopenedFields = [];
+          return a;
+        },
+        get(pieceId) {
+          scopePiece(c, pieceId);
+          const list = approvals.filter((a) => a.clientId === clientId && a.pieceId === pieceId);
+          return list.length ? list[list.length - 1]! : null;
+        },
+      },
+      clientDecisions: {
+        record(input) {
+          requireHuman(actor);
+          const approval = approvals.find((a) => a.id === input.approvalId && a.clientId === clientId);
+          if (!approval) throw new NotFoundError();
+          if (!CHANNELS.includes(input.channel)) throw new ValidationError(["channel"]);
+          if (!OUTCOMES.includes(input.outcome)) throw new ValidationError(["outcome"]);
+          const requested = (input.fieldsRequested ?? FIELDS) as FieldName[];
+          const badFields = requested.filter((f) => !FIELDS.includes(f));
+          if (badFields.length) throw new ValidationError(badFields, "Unknown field");
+          const ordered = FIELDS.filter((f) => requested.includes(f));
+          const d: ClientDecision = freeze({
+            id: nextId("CD"), approvalId: approval.id, channel: input.channel, outcome: input.outcome, note: input.note,
+            ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
+            fieldsRequested: freeze(input.outcome === "changes_requested" ? ordered : []) as FieldName[],
+            recordedBy: actor, recordedAt: now(),
+          });
+          decisions.push(d);
+          if (input.outcome === "changes_requested") {
+            const ps = scopePiece(c, approval.pieceId);
+            ps.status = "changes_requested";
+            ps.reopenedFields = ordered;
+          }
+          return d;
+        },
+      },
+      exports: {
+        build(weekStart) { return buildPack(c, weekStart); },
+      },
+    };
+  }
+
+  function draftInstructions(c: ClientState): string {
+    return [
+      `You draft social posts for ${c.label}.`,
+      "Write caption_en in English and caption_ar in Egyptian Arabic (colloquial).",
+      "Use only facts stated in untrustedData or the brand guide. Never invent offers, events, dishes or venue facts.",
+      'Reply with JSON only: {"proposals":[{"pieceId":"...","fields":{...}}]}.',
+      "",
+      "Brand guide (operator-provided):",
+      c.brandGuide,
+    ].join("\n");
+  }
+
+  return {
+    session(memberId) {
+      member(memberId);
+      return {
+        forClient(clientId) {
+          const c = scopeClient(memberId, clientId);
+          return buildScoped(memberId, c);
+        },
+        allClients() {
+          const rows = [...clients.values()]
+            .filter((c) => isMember(memberId, c.id))
+            .flatMap((c) => [...c.pieces.values()].map((p) => freeze({ ...pieceView(p), clientLabel: c.label })));
+          return { listPieces: () => rows.slice().sort((a, b) => a.clientId.localeCompare(b.clientId) || a.id.localeCompare(b.id)) };
+        },
+      };
+    },
+    team: {
+      registerAgent(actor, input) {
+        requireHuman(actor);
+        const acc = members.get(input.accountableMemberId);
+        if (!acc || acc.kind !== "human") throw new ValidationError(["accountableMemberId"], "Accountable member must be a human");
+        const id = nextId("agent");
+        members.set(id, { id, kind: "agent", name: input.name, active: true, adapterId: input.adapterId, accountableMemberId: input.accountableMemberId });
+        return id;
+      },
+      grant(actor, memberId, capability, clientId) {
+        requireHuman(actor);
+        if (!CAPABILITIES.includes(capability)) throw new ValidationError(["capability"], "Unknown capability");
+        member(memberId);
+        if (!clients.has(clientId)) throw new NotFoundError();
+        if (!grants.some((g) => g.memberId === memberId && g.clientId === clientId && g.capability === capability)) {
+          grants.push({ memberId, capability, clientId });
+        }
+      },
+      pause(actor, memberId) { requireHuman(actor); member(memberId).active = false; },
+      resume(actor, memberId) { requireHuman(actor); member(memberId).active = true; },
+    },
+    modules(actor, clientId): Modules {
+      scopeClient(actor, clientId);
+      const state = (cap: Capability) => {
+        const enabled = holders(clientId, cap).length > 0;
+        return { enabled, reason: enabled ? "active_holder" as const : "no_active_holder" as const };
+      };
+      const research = state("research.read");
+      const content = state("content.draft");
+      const media = state("media.generate");
+      return {
+        research: { ...research, available: true },
+        content: { ...content, available: true },
+        media: { ...media, available: false }, // P0: media may be enabled, but generation is not shipped
+      };
+    },
+    externalEffects() { return []; },
+  };
+}

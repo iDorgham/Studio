@@ -41,5 +41,5 @@ Flow: select client+week -> research brief (fixture or allowlisted fetch, operat
 - Claude JSON envelope shape (`type`, `is_error`, `result`) is assumed from standard output; confirm against the spike report before implementing `parseClaudeJson`.
 - Next.js UI is not specified here beyond e2e skeletons; the visual mockup is still missing.
 - "Ready for review" is a status set by fixtures and `saveRevision`; the transition rules between `draft`, `in_review` and `changes_requested` need Dorgham's confirmation.
-- Typecheck (`tsc`) is not part of the red/green evidence yet; e2e is excluded from `tsconfig.json` until Playwright is installed.
+- Typecheck (`tsc`) is part of the evidence and runs in CI. e2e is excluded from `tsconfig.json` until Playwright is installed.
 - Dependency versions are not pinned in `package.json`; `pnpm add -D` will pin them (vitest, typescript, @types/node, later zod, playwright).

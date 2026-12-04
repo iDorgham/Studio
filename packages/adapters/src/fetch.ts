@@ -1,7 +1,7 @@
 import { FetchRefusedError, sha256Hex } from "@studio/core";
 
 export interface FetchTransport { (req: { method: string; url: string }): Promise<{ status: number; body: string; headers: Record<string, string> }> }
-export interface Snapshot { url: string; fetchedAt: string; contentHash: string; excerpt: string; evidenceState: "unverified-unavailable" }
+export interface Snapshot { url: string; finalUrl: string; fetchedAt: string; contentHash: string; excerpt: string; evidenceState: "unverified-unavailable" }
 interface Rule { type: "allow" | "disallow"; path: string }
 interface Group { agents: string[]; rules: Rule[] }
 
@@ -129,6 +129,7 @@ export function createPublicFetcher(cfg: { allowlist: string[]; transport: Fetch
     if (!robotsAllows(rulesFor(groups, ROBOTS_PRODUCT_TOKEN), u.pathname + u.search)) throw new FetchRefusedError("robots_disallowed");
 
     let res = await cfg.transport({ method: "GET", url: u.href });
+    let finalHref = u.href;
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers["location"];
       if (!loc) throw new FetchRefusedError("http_error");
@@ -140,6 +141,7 @@ export function createPublicFetcher(cfg: { allowlist: string[]; transport: Fetch
       // The destination's own robots policy is read (cached per origin) and applied before the destination page is requested.
       const nextGroups = await robotsFor(next.origin, nowMs);
       if (!robotsAllows(rulesFor(nextGroups, ROBOTS_PRODUCT_TOKEN), next.pathname + next.search)) throw new FetchRefusedError("robots_disallowed");
+      finalHref = next.href;
       res = await cfg.transport({ method: "GET", url: next.href });
     }
     if (res.status === 401 || res.status === 403) throw new FetchRefusedError("login_required");
@@ -147,7 +149,7 @@ export function createPublicFetcher(cfg: { allowlist: string[]; transport: Fetch
     if (Buffer.byteLength(res.body, "utf8") > cfg.maxBytes) throw new FetchRefusedError("too_large");
 
     const snap: Snapshot = {
-      url: u.href, fetchedAt: nowIso, contentHash: sha256Hex(res.body), excerpt: res.body.slice(0, 500), evidenceState: "unverified-unavailable",
+      url: u.href, finalUrl: finalHref, fetchedAt: nowIso, contentHash: sha256Hex(res.body), excerpt: res.body.slice(0, 500), evidenceState: "unverified-unavailable",
     };
     cache.set(url, { snap, at: nowMs });
     return snap;

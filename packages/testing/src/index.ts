@@ -91,8 +91,8 @@ export function createTestStudio(opts: { now?: string; providers?: Record<string
 
   const brand = (rel: string) => fixture(`${rel}/brand-voice.json`) + "\n\nGold examples:\n" + fixture(`${rel}/gold-examples.md`);
   const clients: SeedClient[] = [
-    { id: "lodge", label: "The Lodge (synthetic)", brandGuide: brand("lodge"), pieces: loadPieces(fixture("lodge/pieces.csv")), findings: loadResearch(fixture("lodge/research-week-2027-01-04.json")) },
-    { id: "friends", label: "Friends Bar (synthetic)", brandGuide: brand("friends"), pieces: loadPieces(fixture("friends/pieces.csv")), findings: [] },
+    { id: "lodge", label: "The Lodge (synthetic)", brandGuide: brand("lodge"), pieces: loadPieces(fixture("lodge/pieces.csv")), findings: loadResearch(fixture("lodge/research-week-2027-01-04.json")), allowlist: opts.allowlist ?? ["venue.example"] },
+    { id: "friends", label: "Friends Bar (synthetic)", brandGuide: brand("friends"), pieces: loadPieces(fixture("friends/pieces.csv")), findings: [], allowlist: [] },
   ];
   const requestsLog: { method: string; url: string }[] = [];
   const responses = new Map<string, { status: number; body?: string; headers?: Record<string, string> }>();

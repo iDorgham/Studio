@@ -328,3 +328,28 @@ describe("robots.txt redirects fail closed", () => {
     expect(pageCalls(t.calls, "https://venue.example/events-ok")).toBe(0);
   });
 });
+
+// Provenance at the fetcher: url is what was requested; finalUrl is where the page was actually read from.
+describe("snapshot provenance from the fetcher", () => {
+  it("after the single redirect, finalUrl is the destination and url stays the requested address", async () => {
+    const t = routedTransport({
+      "https://venue.example/robots.txt": { status: 200, body: "User-agent: *\nAllow: /" },
+      "https://venue.example/go": { status: 302, headers: { location: "https://venue.example/events-ok" } },
+      "https://venue.example/events-ok": { status: 200, body: "ok-venue" },
+    });
+    const fetcher = createPublicFetcher({ allowlist: ["venue.example"], transport: t.transport, now: () => NOW, maxBytes: 100_000, cacheTtlMs: 0 });
+    const snap = await fetcher.fetchSnapshot("https://venue.example/go");
+    expect(snap.url).toBe("https://venue.example/go");
+    expect(snap.finalUrl).toBe("https://venue.example/events-ok");
+  });
+
+  it("without a redirect, finalUrl equals the requested URL", async () => {
+    const t = routedTransport({
+      "https://venue.example/robots.txt": { status: 200, body: "User-agent: *\nAllow: /" },
+      "https://venue.example/events-ok": { status: 200, body: "ok-venue" },
+    });
+    const fetcher = createPublicFetcher({ allowlist: ["venue.example"], transport: t.transport, now: () => NOW, maxBytes: 100_000, cacheTtlMs: 0 });
+    const snap = await fetcher.fetchSnapshot("https://venue.example/events-ok");
+    expect(snap.finalUrl).toBe(snap.url);
+  });
+});

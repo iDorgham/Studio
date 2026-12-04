@@ -7,11 +7,11 @@ const PAGE = "https://venue.example/events";
 const EXCERPT = "SECRET-EXCERPT-MARKER";
 function spy() {
   const calls: string[] = [];
-  const returned: { url: string; fetchedAt: string; contentHash: string; excerpt: string; evidenceState: "unverified-unavailable" }[] = [];
+  const returned: { url: string; finalUrl: string; fetchedAt: string; contentHash: string; excerpt: string; evidenceState: "unverified-unavailable" }[] = [];
   const fetcher: SourceFetcher = {
     async fetchSnapshot(url: string) {
       calls.push(url);
-      const s = { url, fetchedAt: "2027-01-04T08:00:00+02:00", contentHash: "a".repeat(64), excerpt: EXCERPT, evidenceState: "unverified-unavailable" as const };
+      const s = { url, finalUrl: url, fetchedAt: "2027-01-04T08:00:00+02:00", contentHash: "a".repeat(64), excerpt: EXCERPT, evidenceState: "unverified-unavailable" as const };
       returned.push(s);
       return s;
     },
@@ -114,5 +114,44 @@ describe("fetched excerpts never reach the drafter", () => {
     const sent = JSON.stringify(ctx.fakeText.requests);
     expect(sent).toContain("Venue lists live music");
     expect(sent).not.toContain(EXCERPT);
+  });
+});
+
+describe("per-client allowlist, checked before any request", () => {
+  it("Friends Bar, with no allowlisted domain, refuses a fetch and makes no request", async () => {
+    const sp = spy();
+    const s = createTestStudio({ fetcher: sp.fetcher }).studio.session("dorgham").forClient("friends");
+    await expect(s.research.fetchSource(base)).rejects.toMatchObject({ reason: "domain_not_allowlisted" });
+    expect(sp.calls).toHaveLength(0);
+  });
+
+  it("The Lodge refuses a host outside its own allowlist and makes no request", async () => {
+    const sp = spy();
+    const s = createTestStudio({ fetcher: sp.fetcher }).studio.session("dorgham").forClient("lodge");
+    await expect(s.research.fetchSource({ ...base, url: "https://other.example/x" })).rejects.toMatchObject({ reason: "domain_not_allowlisted" });
+    expect(sp.calls).toHaveLength(0);
+  });
+
+  it("The Lodge allows its own host and its subdomains, but not a look-alike", async () => {
+    const sp = spy();
+    const s = createTestStudio({ fetcher: sp.fetcher }).studio.session("dorgham").forClient("lodge");
+    await s.research.fetchSource({ ...base, url: "https://news.venue.example/x" });
+    await expect(s.research.fetchSource({ ...base, url: "https://venue.example.evil.test/x" })).rejects.toMatchObject({ reason: "domain_not_allowlisted" });
+    expect(sp.calls).toEqual(["https://news.venue.example/x"]);
+  });
+});
+
+describe("snapshot provenance: requested URL and final destination", () => {
+  it("the stored snapshot keeps the requested URL and the destination it was read from", async () => {
+    const fetcher: SourceFetcher = {
+      async fetchSnapshot(url: string) {
+        return { url, finalUrl: "https://venue.example/events-ok", fetchedAt: "2027-01-04T08:00:00+02:00", contentHash: "b".repeat(64), excerpt: "ok", evidenceState: "unverified-unavailable" as const };
+      },
+    };
+    const s = createTestStudio({ fetcher }).studio.session("dorgham").forClient("lodge");
+    const f = await s.research.fetchSource(base);
+    expect(f.snapshot!.url).toBe(PAGE);
+    expect(f.snapshot!.finalUrl).toBe("https://venue.example/events-ok");
+    expect(f.source.locator).toBe(PAGE);
   });
 });

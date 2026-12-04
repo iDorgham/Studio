@@ -111,6 +111,8 @@ export function createPublicFetcher(cfg: { allowlist: string[]; transport: Fetch
     let groups: Group[] = [];
     if (res.status === 200) groups = parseRobots(res.body);
     else if (res.status >= 500 || res.status === 429) throw new FetchRefusedError("robots_disallowed");
+    // Redirects are not followed here, so a redirected robots.txt is an unavailable policy: fail closed.
+    else if (res.status >= 300 && res.status < 400) throw new FetchRefusedError("robots_disallowed");
     robotsCache.set(origin, { groups, at: nowMs });
     return groups;
   }
@@ -135,6 +137,9 @@ export function createPublicFetcher(cfg: { allowlist: string[]; transport: Fetch
         throw new FetchRefusedError("redirect_off_allowlist");
       }
       if (LOGIN_PATH.test(next.pathname + next.search)) throw new FetchRefusedError("login_required");
+      // The destination's own robots policy is read (cached per origin) and applied before the destination page is requested.
+      const nextGroups = await robotsFor(next.origin, nowMs);
+      if (!robotsAllows(rulesFor(nextGroups, ROBOTS_PRODUCT_TOKEN), next.pathname + next.search)) throw new FetchRefusedError("robots_disallowed");
       res = await cfg.transport({ method: "GET", url: next.href });
     }
     if (res.status === 401 || res.status === 403) throw new FetchRefusedError("login_required");

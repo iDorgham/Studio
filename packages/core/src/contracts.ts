@@ -1,0 +1,83 @@
+// P0 domain contracts. Types only; behavior is specified by tests/. Implementation is step 3.
+export type ClientId = string;
+export type MemberId = string;
+export type Capability = "research.read" | "content.draft" | "media.generate"; // P0 cap: exactly these three
+export type EvidenceState = "verified" | "operator-provided" | "conflicting" | "stale" | "unverified-unavailable";
+export type Decision = "accepted" | "rejected" | "held" | "undecided";
+export type PieceStatus = "draft" | "in_review" | "approved" | "changes_requested" | "blocked";
+export type FieldName = "title" | "caption_en" | "caption_ar";
+export interface Fields { title: string; caption_en: string; caption_ar?: string }
+
+export interface Revision {
+  readonly id: string; readonly pieceId: string; readonly clientId: ClientId; readonly number: number;
+  readonly fields: Readonly<Fields>; readonly contentHash: string; readonly insightIds: readonly string[];
+  readonly createdBy: MemberId; readonly createdAt: string; readonly arabicReviewed: boolean;
+}
+export interface Piece {
+  readonly id: string; readonly clientId: ClientId; readonly date: string; readonly format: string;
+  readonly status: PieceStatus; readonly latestRevisionId: string; readonly approvedRevisionId: string | null;
+  readonly reopenedFields: readonly FieldName[];
+}
+export interface Finding {
+  id: string; category: "market_trends" | "seasonal_events" | "competitor_observations" | "client_performance";
+  finding: string; evidenceState: EvidenceState; confidence: "high" | "medium" | "low";
+  source: { title: string; publisher: string; locator: string }; published: string; accessed: string;
+  caveat: string; suggestedAction: string; reviewBy: string | null; decision: Decision;
+  decidedBy?: MemberId; decidedAt?: string;
+}
+export interface Approval {
+  readonly id: string; readonly clientId: ClientId; readonly pieceId: string; readonly revisionId: string;
+  readonly contentHash: string; readonly approvedBy: MemberId; readonly approvedAt: string; readonly policyVersion: string;
+}
+export interface ClientDecision {
+  readonly id: string; readonly approvalId: string; readonly channel: "whatsapp" | "email" | "call";
+  readonly outcome: "approved" | "changes_requested" | "no_response"; readonly note: string; readonly evidence?: string;
+  readonly fieldsRequested: readonly FieldName[]; readonly recordedBy: MemberId; readonly recordedAt: string;
+}
+export interface Comment { pieceId: string; field: FieldName; instruction: string }
+export interface Proposal { id: string; pieceId: string; field: FieldName; before: string; after: string }
+export interface ProposalSet { proposals: Proposal[]; conflicts: { pieceId: string; field: FieldName; commentIndexes: number[] }[] }
+export interface ExportPack {
+  manifest: { clientId: ClientId; weekStart: string; timezone: "Africa/Cairo"; packHash: string;
+    revisions: { pieceId: string; revisionId: string; contentHash: string; status: "approved"; fields: Fields; insightIds: string[]; evidence: string[]; clientDecisionId?: string }[];
+    skipped: { pieceId: string; reason: "not_approved" | "blocked" }[] };
+  files: Record<string, string>;
+}
+export interface ModuleState { enabled: boolean; reason: "active_holder" | "no_active_holder"; available: boolean }
+export interface Modules { research: ModuleState; content: ModuleState; media: ModuleState }
+
+export interface ScopedStudio {
+  readonly clientId: ClientId;
+  listPieces(weekStart?: string): Piece[];
+  getPiece(id: string): Piece;
+  getRevision(id: string): Revision;
+  saveRevision(pieceId: string, input: { baseRevisionId: string; fields: Partial<Fields>; insightIds?: string[] }): Revision;
+  research: {
+    listFindings(): Finding[];
+    addFinding(input: Partial<Omit<Finding, "id" | "decision">>): Finding;
+    decide(findingId: string, decision: Exclude<Decision, "undecided">, note?: string): Finding;
+  };
+  claims: { validate(claim: { text: string; evidenceIds: string[] }): { ok: boolean; reason?: "evidence_not_verified" | "evidence_missing" } };
+  content: {
+    draftWeek(input: { weekStart: string }): Promise<Revision[]>;
+    applyComments(comments: Comment[]): Promise<ProposalSet>;
+    acceptProposal(proposalId: string): Revision;
+  };
+  arabic: { markReviewed(revisionId: string): Revision };
+  approvals: { approve(pieceId: string, revisionId: string): Approval; get(pieceId: string): Approval | null };
+  clientDecisions: { record(input: { approvalId: string; channel: ClientDecision["channel"]; outcome: ClientDecision["outcome"]; note: string; evidence?: string; fieldsRequested?: FieldName[] }): ClientDecision };
+  exports: { build(weekStart: string): ExportPack };
+}
+export interface AllClientsView { listPieces(): (Piece & { clientLabel: string })[] }
+export interface Studio {
+  session(memberId: MemberId): { forClient(clientId: ClientId): ScopedStudio; allClients(): AllClientsView };
+  team: {
+    registerAgent(actor: MemberId, input: { name: string; adapterId: string; accountableMemberId: MemberId }): MemberId;
+    grant(actor: MemberId, memberId: MemberId, capability: Capability, clientId: ClientId): void;
+    pause(actor: MemberId, memberId: MemberId): void;
+    resume(actor: MemberId, memberId: MemberId): void;
+  };
+  modules(actor: MemberId, clientId: ClientId): Modules;
+  externalEffects(): readonly { kind: "publish" | "paid_request" | "client_message" | "account_connect"; at: string }[];
+}
+export type StudioDeps = Record<string, unknown>;

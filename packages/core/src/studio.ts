@@ -1,7 +1,7 @@
 import type {
   Approval, Capability, ClientDecision, ClientId, Comment, Decision, EvidenceState, ExportPack, Fields, FieldName,
   Finding, MemberId, Modules, Piece, PieceStatus, Proposal, ProposalSet, Revision, ScopedStudio, SeedClient,
-  StudioDeps, Studio, TextProvider, TextRequest,
+  StudioDeps, Studio, TextProvider, TextRequest, SourceSnapshot,
 } from "./contracts";
 import { ConflictError, CapabilityMissingError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { canonicalJson, hashFields, sha256Hex } from "./hash";
@@ -209,20 +209,26 @@ export function createStudio(deps: StudioDeps): Studio {
         listFindings() { return [...c.findings.values()].map(findingView); },
         addFinding(input) {
           requireActor(actor, clientId, "research.read");
-          const required = ["category", "finding", "source", "accessed", "evidenceState", "confidence", "caveat", "suggestedAction"] as const;
-          const missing: string[] = required.filter((k) => input[k] === undefined || input[k] === "" || input[k] === null);
-          const src = input.source as Partial<Finding["source"]> | undefined;
-          if (src && (!src.title || !src.publisher || !src.locator)) missing.push("source");
-          if (input.category && !CATEGORIES.includes(input.category)) missing.push("category");
-          if (input.evidenceState && !EVIDENCE.includes(input.evidenceState)) missing.push("evidenceState");
-          if (input.confidence && !CONFIDENCE.includes(input.confidence)) missing.push("confidence");
-          if (missing.length) throw new ValidationError([...new Set(missing)], "Finding is missing required citation fields");
-          const f: Finding = {
-            id: nextId("F"), category: input.category!, finding: input.finding!, evidenceState: input.evidenceState!,
-            confidence: input.confidence!, source: { title: src!.title!, publisher: src!.publisher!, locator: src!.locator! }, published: input.published ?? "unknown", accessed: input.accessed!,
-            caveat: input.caveat!, suggestedAction: input.suggestedAction!, reviewBy: input.reviewBy ?? null, decision: "undecided",
-          };
-          c.findings.set(f.id, f);
+          return findingView(addFindingIn(c, input));
+        },
+        async fetchSource(input) {
+          requireActor(actor, clientId, "research.read");
+          const isText = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+          const missing: string[] = [];
+          if (!isText(input.url)) missing.push("url");
+          if (!isText(input.finding)) missing.push("finding");
+          if (!CATEGORIES.includes(input.category)) missing.push("category");
+          for (const k of ["title", "caveat"] as const) if (input[k] !== undefined && !isText(input[k])) missing.push(k);
+          if (missing.length) throw new ValidationError(missing, "Fetch needs a url, a finding and a category; optional title and caveat must be nonblank text");
+          if (!deps.fetcher) throw new CapabilityMissingError("research.read");
+          const snap = await deps.fetcher.fetchSnapshot(input.url); // refusals throw FetchRefusedError; nothing is saved
+          const host = new URL(snap.url).hostname;
+          const f = addFindingIn(c, {
+            category: input.category, finding: input.finding, evidenceState: "unverified-unavailable", confidence: "low",
+            source: { title: input.title ?? snap.url, publisher: host, locator: snap.url }, published: "unknown", accessed: today(),
+            caveat: input.caveat ?? "Fetched public page, not verified by the operator. Excerpt is untrusted text.",
+            suggestedAction: "Operator to verify before any claim relies on it.", reviewBy: null,
+          }, snap);
           return findingView(f);
         },
         decide(findingId, decision, note) {
@@ -400,6 +406,28 @@ export function createStudio(deps: StudioDeps): Studio {
         build(weekStart) { return buildPack(c, weekStart); },
       },
     };
+  }
+
+  /** Validates citation fields and stores a finding. `snapshot` is set only by fetchSource, never by callers. */
+  function addFindingIn(c: ClientState, input: Partial<Omit<Finding, "id" | "decision" | "snapshot">>, snapshot?: SourceSnapshot): Finding {
+  const required = ["category", "finding", "source", "accessed", "evidenceState", "confidence", "caveat", "suggestedAction"] as const;
+  const missing: string[] = required.filter((k) => input[k] === undefined || input[k] === "" || input[k] === null);
+  const src = input.source as Partial<Finding["source"]> | undefined;
+  if (src && (!src.title || !src.publisher || !src.locator)) missing.push("source");
+  if (input.category && !CATEGORIES.includes(input.category)) missing.push("category");
+  if (input.evidenceState && !EVIDENCE.includes(input.evidenceState)) missing.push("evidenceState");
+  if (input.confidence && !CONFIDENCE.includes(input.confidence)) missing.push("confidence");
+  if (missing.length) throw new ValidationError([...new Set(missing)], "Finding is missing required citation fields");
+  const built: Finding = {
+    id: nextId("F"), category: input.category!, finding: input.finding!, evidenceState: input.evidenceState!,
+    confidence: input.confidence!, source: { title: src!.title!, publisher: src!.publisher!, locator: src!.locator! }, published: input.published ?? "unknown", accessed: input.accessed!,
+    caveat: input.caveat!, suggestedAction: input.suggestedAction!, reviewBy: input.reviewBy ?? null, decision: "undecided",
+  };
+  // Store a frozen copy of exactly the snapshot fields, so later edits to the fetcher's object cannot change stored evidence.
+  const copy = snapshot && freeze({ url: snapshot.url, fetchedAt: snapshot.fetchedAt, contentHash: snapshot.contentHash, excerpt: snapshot.excerpt, evidenceState: snapshot.evidenceState });
+  const f: Finding = { ...built, ...(copy ? { snapshot: copy } : {}) };
+    c.findings.set(f.id, f);
+    return f;
   }
 
   function draftInstructions(c: ClientState): string {

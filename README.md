@@ -1,6 +1,6 @@
 # Social Media Automation Studio
 
-![Status](https://img.shields.io/badge/status-P0%20in%20progress-orange)
+![Status](https://img.shields.io/badge/status-P0%20implemented-brightgreen)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-26-339933?logo=nodedotjs&logoColor=white)
 ![pnpm](https://img.shields.io/badge/pnpm-workspaces-F69220?logo=pnpm&logoColor=white)
@@ -10,7 +10,7 @@
 
 An internal studio for planning, drafting and approving weekly social media content for small hospitality clients. An AI-assisted team drafts; a human approves; the client decides; nothing goes out without an exact, recorded approval.
 
-> **Status:** workspace, specs and synthetic fixtures are done. P0 implementation is in progress on the `step-3-p0-impl` branch. There is no web UI yet.
+> **Status:** workspace, specs, synthetic fixtures and the P0 implementation are done. The suite runs in CI on pull requests. There is no web UI yet.
 
 ---
 

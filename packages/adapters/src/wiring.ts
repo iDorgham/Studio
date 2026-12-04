@@ -1,5 +1,5 @@
 import { spawn, type SpawnOptions } from "node:child_process";
-import type { TextProvider } from "@studio/core";
+import { ValidationError, type TextProvider } from "@studio/core";
 import { createClaudeProvider, validateClaudeConfig, type FakeChild, type SpawnLike } from "./claude";
 
 /** Production spawn: the child is started with the options the Claude adapter builds (absolute exe, shell:false). */
@@ -12,6 +12,7 @@ export function buildProviders(opts: {
 }): Record<string, TextProvider> {
   const providers: Record<string, TextProvider> = {};
   if (opts.claude) {
+    if (!opts.claude.adapterId.trim()) throw new ValidationError(["adapterId"], "Provider adapterId must be non-empty");
     const config = validateClaudeConfig(opts.claude.config);
     providers[opts.claude.adapterId] = createClaudeProvider({ config, spawn: opts.claude.spawn ?? nodeSpawn });
   }

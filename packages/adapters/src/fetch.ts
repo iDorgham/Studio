@@ -135,6 +135,9 @@ export function createPublicFetcher(cfg: { allowlist: string[]; transport: Fetch
         throw new FetchRefusedError("redirect_off_allowlist");
       }
       if (LOGIN_PATH.test(next.pathname + next.search)) throw new FetchRefusedError("login_required");
+      // The destination's own robots policy is read (cached per origin) and applied before the destination page is requested.
+      const nextGroups = await robotsFor(next.origin, nowMs);
+      if (!robotsAllows(rulesFor(nextGroups, ROBOTS_PRODUCT_TOKEN), next.pathname + next.search)) throw new FetchRefusedError("robots_disallowed");
       res = await cfg.transport({ method: "GET", url: next.href });
     }
     if (res.status === 401 || res.status === 403) throw new FetchRefusedError("login_required");

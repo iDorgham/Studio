@@ -210,3 +210,89 @@ describe("bounded GET transport", () => {
     await expect(createNodeTransport({ maxBytes: 100, timeoutMs: 20, fetchImpl: stalled })(GET)).rejects.toBeDefined();
   });
 });
+
+// Redirect destinations: the destination origin's own robots policy is read and applied before its page is requested.
+// Offline: a routing mock transport only. Hosts are fictional (.example). Policy reads are the /robots.txt calls.
+function routedTransport(routes: Record<string, Canned>) {
+  const calls: { method: string; url: string }[] = [];
+  const transport: FetchTransport = async (req) => {
+    calls.push(req);
+    const r = routes[req.url] ?? { status: 404 };
+    return { status: r.status, body: r.body ?? "", headers: r.headers ?? {} };
+  };
+  return { transport, calls };
+}
+const isPolicyRead = (url: string) => url.endsWith("/robots.txt");
+const pageCalls = (calls: { url: string }[], url: string) => calls.filter((c) => c.url === url).length;
+
+describe("redirect destination robots policy", () => {
+  const VENUE_ROUTES: Record<string, Canned> = {
+    "https://venue.example/robots.txt": { status: 200, body: "User-agent: *\nAllow: /\nDisallow: /events-blocked" },
+    "https://venue.example/go": { status: 302, headers: { location: "https://venue.example/events-ok" } },
+    "https://venue.example/go-blocked": { status: 302, headers: { location: "https://venue.example/events-blocked" } },
+    "https://venue.example/events-ok": { status: 200, body: "ok-venue" },
+    "https://venue.example/events-blocked": { status: 200, body: "blocked-venue" },
+    "https://venue.example/go-partner": { status: 302, headers: { location: "https://partner.example/private" } },
+    "https://venue.example/go-partner-ok": { status: 302, headers: { location: "https://partner.example/news" } },
+    "https://partner.example/robots.txt": { status: 200, body: "User-agent: *\nAllow: /\nDisallow: /private" },
+    "https://partner.example/private": { status: 200, body: "partner-private" },
+    "https://partner.example/news": { status: 200, body: "partner-news" },
+  };
+  const make = (routes: Record<string, Canned>) => {
+    const t = routedTransport(routes);
+    return { ...t, fetcher: createPublicFetcher({ allowlist: ["venue.example", "partner.example", "relay.example"], transport: t.transport, now: () => NOW, maxBytes: 100_000, cacheTtlMs: 60_000 }) };
+  };
+
+  it("a same-origin destination that the policy permits is fetched", async () => {
+    const { fetcher, calls } = make(VENUE_ROUTES);
+    const snap = await fetcher.fetchSnapshot("https://venue.example/go");
+    expect(snap.excerpt).toBe("ok-venue");
+    expect(pageCalls(calls, "https://venue.example/events-ok")).toBe(1);
+  });
+
+  it("a same-origin destination that the policy blocks is never requested", async () => {
+    const { fetcher, calls } = make(VENUE_ROUTES);
+    await expect(fetcher.fetchSnapshot("https://venue.example/go-blocked")).rejects.toMatchObject({ reason: "robots_disallowed" });
+    expect(pageCalls(calls, "https://venue.example/events-blocked")).toBe(0);
+  });
+
+  it("a cross-origin destination consults its own policy and is refused when that policy denies it", async () => {
+    const { fetcher, calls } = make(VENUE_ROUTES);
+    await expect(fetcher.fetchSnapshot("https://venue.example/go-partner")).rejects.toMatchObject({ reason: "robots_disallowed" });
+    expect(calls.some((c) => c.url === "https://partner.example/robots.txt")).toBe(true);
+    expect(pageCalls(calls, "https://partner.example/private")).toBe(0);
+  });
+
+  it("a cross-origin destination reads its own policy before requesting the page, and is fetched when permitted", async () => {
+    const { fetcher, calls } = make(VENUE_ROUTES);
+    const snap = await fetcher.fetchSnapshot("https://venue.example/go-partner-ok");
+    expect(snap.excerpt).toBe("partner-news");
+    const policyAt = calls.findIndex((c) => c.url === "https://partner.example/robots.txt");
+    const pageAt = calls.findIndex((c) => c.url === "https://partner.example/news");
+    expect(policyAt).toBeGreaterThanOrEqual(0);
+    expect(policyAt).toBeLessThan(pageAt);
+    expect(pageCalls(calls, "https://partner.example/news")).toBe(1);
+  });
+
+  it("an unavailable destination policy (server error) fails closed and the page is never requested", async () => {
+    const { fetcher, calls } = make({
+      ...VENUE_ROUTES,
+      "https://venue.example/go-relay": { status: 302, headers: { location: "https://relay.example/news" } },
+      "https://relay.example/robots.txt": { status: 503 },
+      "https://relay.example/news": { status: 200, body: "relay-news" },
+    });
+    await expect(fetcher.fetchSnapshot("https://venue.example/go-relay")).rejects.toMatchObject({ reason: "robots_disallowed" });
+    expect(pageCalls(calls, "https://relay.example/news")).toBe(0);
+  });
+
+  it("a destination with no robots.txt (404) is allowed, as for the first origin", async () => {
+    const { fetcher, calls } = make({
+      ...VENUE_ROUTES,
+      "https://venue.example/go-relay": { status: 302, headers: { location: "https://relay.example/news" } },
+      "https://relay.example/news": { status: 200, body: "relay-news" },
+    });
+    const snap = await fetcher.fetchSnapshot("https://venue.example/go-relay");
+    expect(snap.excerpt).toBe("relay-news");
+    expect(calls.filter((c) => isPolicyRead(c.url) && c.url.startsWith("https://relay.example")).length).toBe(1);
+  });
+});

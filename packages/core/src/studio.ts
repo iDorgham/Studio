@@ -160,9 +160,10 @@ export function createStudio(deps: StudioDeps): Studio {
   if (deps.store && deps.store.isSeeded()) {
     hydrate(deps.store);
   } else {
-    // P0 has exactly one owner: the Arabic reviewer is that owner, so a second owner-like seed member is refused.
+    // P0 has exactly one owner: the Arabic reviewer is that owner. A fresh seed with zero owners would leave every client
+    // without owner access and with no runtime recovery, so it is refused as well as a second owner.
     const seedOwners = deps.seed.members.filter((m) => m.role === "owner");
-    if (seedOwners.length > 1) throw new ValidationError(seedOwners.map((m) => m.id), "P0 allows exactly one owner");
+    if (seedOwners.length !== 1) throw new ValidationError(seedOwners.map((m) => m.id), "P0 requires exactly one owner");
     for (const m of deps.seed.members) {
       members.set(m.id, { id: m.id, kind: "human", name: m.name, active: true });
       if (m.role === "owner") owners.add(m.id);

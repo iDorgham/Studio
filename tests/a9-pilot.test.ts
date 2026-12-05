@@ -328,6 +328,13 @@ describe("A9 pilot: write requests are refused before any body is read; ordinary
     expect(await decisionOf()).toBe("undecided");
   });
 
+  it("a malformed JSON body is refused by the header policy before it is parsed: missing Origin gives 403, not the parser's 400", async () => {
+    const json = { "content-type": "application/json" };
+    expect(await rawPost(json, "{not json")).toBe(403);
+    expect(await rawPost({ "content-type": "text/plain", origin: server.url }, "{not json")).toBe(415);
+    expect(await decisionOf()).toBe("undecided");
+  });
+
   it("an ordinary same-origin JSON write from the server's own origin is accepted and changes state", async () => {
     const res = await fetch(server.url + "/api/finding/decide", {
       method: "POST", headers: { origin: server.url, "content-type": "application/json" }, body: JSON.stringify(decision),

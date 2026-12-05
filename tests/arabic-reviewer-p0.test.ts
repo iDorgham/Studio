@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createTestStudio } from "@studio/testing";
-import { ConflictError, ForbiddenError, ValidationError } from "@studio/core";
+import { ConflictError, ForbiddenError, ValidationError, createStudio } from "@studio/core";
 
 // P0 Arabic reviewer: the owner only (Dorgham). Identity comes from the owner marker in trusted runtime state, never from a
 // name, an alias, a UI value or a caller-supplied role. Staff in scope and agents cannot set Arabic reviewed.
@@ -56,5 +56,10 @@ describe("P0 Arabic reviewer is the owner only", () => {
 
   it("P0 allows exactly one owner: a second owner-like member is refused when the store is seeded", () => {
     expect(() => createTestStudio({ members: [{ id: "second-owner", name: "Second (synthetic)", role: "owner" }] })).toThrow(ValidationError);
+  });
+
+  it("P0 requires exactly one owner: a fresh seed with no owner is refused, so no client is left without an owner", () => {
+    const clock = { now: () => "2027-01-04T08:00:00+02:00", set() {} };
+    expect(() => createStudio({ clock, providers: {}, seed: { members: [{ id: STAFF, name: "Lodge staff (synthetic)" }], clients: [] } })).toThrow(ValidationError);
   });
 });

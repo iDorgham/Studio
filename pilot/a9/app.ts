@@ -230,7 +230,7 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
         const approval = s.approvals.get(p.id);
         return {
           id: p.id, date: p.date, format: p.format, status: p.status,
-          approvedRevisionId: p.approvedRevisionId, reopenedFields: p.reopenedFields,
+          approvedRevisionId: p.approvedRevisionId, reopenedFields: p.reopenedFields, reviewRequest: p.reviewRequest ?? null,
           revision: { id: rev.id, number: rev.number, fields: rev.fields, arabicReviewed: rev.arabicReviewed },
           approval: approval ? { id: approval.id, revisionId: approval.revisionId, approvedBy: approval.approvedBy, approvedAt: approval.approvedAt } : null,
         };
@@ -249,7 +249,7 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
       };
     }
     if (method !== "POST") throw new NotFoundError();
-    if (path !== "/api/draft" && path !== "/api/finding/decide" && path !== "/api/revision/save" && path !== "/api/approval" && path !== "/api/arabic/review" && path !== "/api/decision") {
+    if (path !== "/api/draft" && path !== "/api/finding/decide" && path !== "/api/revision/save" && path !== "/api/submit" && path !== "/api/review/request-changes" && path !== "/api/approval" && path !== "/api/arabic/review" && path !== "/api/decision") {
       throw new NotFoundError();
     }
     requireWritable();
@@ -281,6 +281,16 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
       if (b.caption_ar !== undefined) fields.caption_ar = textField(b, "caption_ar", 1000);
       const rev = s.saveRevision(textField(b, "pieceId", 32), { baseRevisionId: textField(b, "baseRevisionId", 64), fields });
       return { id: rev.id, number: rev.number, arabicReviewed: rev.arabicReviewed, fields: rev.fields };
+    }
+    if (path === "/api/submit") {
+      const s = scoped(clientParam(textField(b, "client", 32)));
+      const piece = s.review.submit(textField(b, "pieceId", 32), textField(b, "revisionId", 64));
+      return { id: piece.id, status: piece.status };
+    }
+    if (path === "/api/review/request-changes") {
+      const s = scoped(clientParam(textField(b, "client", 32)));
+      const piece = s.review.requestChanges(textField(b, "pieceId", 32), textField(b, "revisionId", 64), textField(b, "note", 500));
+      return { id: piece.id, status: piece.status, reviewRequest: piece.reviewRequest ?? null };
     }
     if (path === "/api/approval") {
       const s = scoped(clientParam(textField(b, "client", 32)));

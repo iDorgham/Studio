@@ -18,7 +18,7 @@ describe("A3 revisions, approval immutability, export (P0)", () => {
     expect(r2.number).toBe(r1.number + 1);
     expect(s.getRevision(r1.id).fields.caption_en).toBe(r1.fields.caption_en); // snapshot unchanged
     expect(s.approvals.get("LDG-03")?.revisionId).toBe(r1.id); // old approval still points at r1
-    expect(s.getPiece("LDG-03").status).toBe("in_review"); // only this piece returns to review
+    expect(s.getPiece("LDG-03").status).toBe("draft"); // a save never submits: the edited piece is draft until explicitly submitted
     expect(s.getPiece("LDG-02").status).toBe("blocked"); // others untouched
   });
 

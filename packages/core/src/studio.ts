@@ -1,6 +1,6 @@
 import type {
   Approval, Capability, ClientDecision, ClientId, Comment, Decision, EvidenceState, ExportPack, Fields, FieldName,
-  Finding, MemberId, Modules, Piece, PieceStatus, Proposal, ProposalSet, Revision, ScopedStudio, SeedClient,
+  Finding, MemberId, Modules, Piece, PieceStatus, Proposal, ProposalSet, ReviewRequest, Revision, ScopedStudio, SeedClient,
   StudioDeps, Studio, StudioStore, StoredClientData, StoredOrg, TextProvider, TextRequest, SourceSnapshot,
 } from "./contracts";
 import { ConflictError, CapabilityMissingError, FetchRefusedError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
@@ -14,11 +14,10 @@ const EVIDENCE = ["verified", "operator-provided", "conflicting", "stale", "unve
 const CONFIDENCE = ["high", "medium", "low"];
 const CHANNELS = ["whatsapp", "email", "call"];
 const OUTCOMES = ["approved", "changes_requested", "no_response"];
-const LIVE_STATUSES: PieceStatus[] = ["approved", "in_review", "changes_requested"];
 
 interface PieceState {
   id: string; clientId: ClientId; date: string; format: string; status: PieceStatus;
-  latestRevisionId: string; approvedRevisionId: string | null; reopenedFields: FieldName[];
+  latestRevisionId: string; approvedRevisionId: string | null; reopenedFields: FieldName[]; reviewRequest?: ReviewRequest;
 }
 interface ClientState {
   id: ClientId; label: string; brandGuide: string; allowlist: string[];
@@ -223,6 +222,9 @@ export function createStudio(deps: StudioDeps): Studio {
   const requireActor = (actor: MemberId, clientId: ClientId, cap: Capability) => {
     if (!actorHas(actor, clientId, cap)) throw new ForbiddenError(`Actor lacks ${cap}`);
   };
+  // Internal review note: visible only to the owner and to humans holding content.draft in that client.
+  // Agents and read-only in-scope members never see it. Evaluated per call, so a paused grant hides it at once.
+  const canSeeReviewNote = (actor: MemberId, clientId: ClientId) => isHuman(actor) && actorHas(actor, clientId, "content.draft");
   const holders = (clientId: ClientId, cap: Capability): MemberState[] =>
     grants.filter((g) => g.clientId === clientId && g.capability === cap)
       .map((g) => members.get(g.memberId)!).filter((m, i, a) => m.active && a.indexOf(m) === i);
@@ -247,7 +249,15 @@ export function createStudio(deps: StudioDeps): Studio {
 
   // ---- revisions ----
   const revisionView = (c: ClientState, r: Revision): Revision => freeze({ ...r, arabicReviewed: arabicReviewed.has(r.id) });
-  const pieceView = (p: PieceState): Piece => freeze({ ...p, reopenedFields: freeze([...p.reopenedFields]) as FieldName[] });
+  // The stored review record is dropped unless the caller is allowed to see the internal note (projection, not UI hiding).
+  const pieceView = (p: PieceState, showReviewNote: boolean): Piece => {
+    const { reviewRequest, ...rest } = p;
+    return freeze({
+      ...rest,
+      reopenedFields: freeze([...p.reopenedFields]) as FieldName[],
+      ...(showReviewNote && reviewRequest ? { reviewRequest } : {}),
+    });
+  };
 
   function saveInternal(c: ClientState, ps: PieceState, actor: MemberId, input: { baseRevisionId: string; fields: Partial<Fields>; insightIds?: string[] }): Revision {
     const latest = c.revisions.get(ps.latestRevisionId)!;
@@ -268,7 +278,8 @@ export function createStudio(deps: StudioDeps): Studio {
     const rev = makeRevision(c.id, ps.id, latest.number + 1, merged, input.insightIds ?? [], actor, now());
     c.revisions.set(rev.id, rev);
     ps.latestRevisionId = rev.id;
-    if (LIVE_STATUSES.includes(ps.status)) ps.status = "in_review";
+    // A save never submits: an edit to a live or requested-changes piece returns it to draft until explicit submit. Blocked stays blocked.
+    if (ps.status !== "blocked") ps.status = "draft";
     ps.reopenedFields = [];
     return revisionView(c, rev);
   }
@@ -317,9 +328,9 @@ export function createStudio(deps: StudioDeps): Studio {
     const api: ScopedStudio = {
       clientId,
       listPieces(weekStart?: string) {
-        return pieces().filter((p) => !weekStart || inWeek(p.date, weekStart)).map(pieceView);
+        return pieces().filter((p) => !weekStart || inWeek(p.date, weekStart)).map((p) => pieceView(p, canSeeReviewNote(actor, clientId)));
       },
-      getPiece(id) { return pieceView(scopePiece(c, id)); },
+      getPiece(id) { return pieceView(scopePiece(c, id), canSeeReviewNote(actor, clientId)); },
       getRevision(id) { return revisionView(c, scopeRevision(c, id)); },
       saveRevision(pieceId, input) {
         requireActor(actor, clientId, "content.draft");
@@ -479,16 +490,46 @@ export function createStudio(deps: StudioDeps): Studio {
           return revisionView(c, r);
         },
       },
+      review: {
+        // Explicit submit of the exact latest draft. Saving never does this; submitting is not approval.
+        submit(pieceId, revisionId) {
+          requireActor(actor, clientId, "content.draft");
+          const ps = scopePiece(c, pieceId);
+          if (ps.latestRevisionId !== revisionId) throw new ConflictError("Only the latest revision can be submitted");
+          // After changes were requested, the same revision cannot satisfy resubmit: an edit must create a new revision first.
+          if (ps.reviewRequest?.revisionId === revisionId) throw new ConflictError("Changes were requested on this revision; edit it before resubmitting");
+          if (ps.status === "in_review") return pieceView(ps, canSeeReviewNote(actor, clientId));
+          if (ps.status !== "draft") throw new ConflictError("Only a draft can be submitted for review");
+          ps.status = "in_review";
+          return pieceView(ps, canSeeReviewNote(actor, clientId));
+        },
+        // Owner-only internal request for changes on the exact in-review latest revision. Creates no revision and does not
+        // touch client decisions; the piece returns to draft and the note is kept with the requesting owner and time.
+        requestChanges(pieceId, revisionId, note) {
+          const ps = scopePiece(c, pieceId);
+          if (!isOwner(actor)) throw new ForbiddenError("Only the owner can request changes in P0");
+          const text = typeof note === "string" ? note.trim() : "";
+          if (text.length === 0) throw new ValidationError(["note"], "A review note is required");
+          if (text.length > 500) throw new ValidationError(["note"], "A review note can be at most 500 characters");
+          if (ps.latestRevisionId !== revisionId) throw new ConflictError("Only the latest revision can have changes requested");
+          if (ps.status !== "in_review") throw new ConflictError("Changes can only be requested on a revision in review");
+          ps.reviewRequest = freeze({ revisionId, note: text, requestedBy: actor, requestedAt: now() });
+          ps.status = "draft";
+          return pieceView(ps, canSeeReviewNote(actor, clientId));
+        },
+      },
       approvals: {
         approve(pieceId, revisionId) {
           const ps = scopePiece(c, pieceId);
           const r = scopeRevision(c, revisionId);
           if (r.pieceId !== pieceId) throw new NotFoundError();
-          requireHuman(actor);
+          // P0 pilot: final approval is reserved to the owner (spec section 5, 2026-12-05). Arabic review rules are unchanged below.
+          if (!isOwner(actor)) throw new ForbiddenError("Only the owner can give final approval in P0");
           const existing = approvals.find((a) => a.pieceId === pieceId && a.revisionId === revisionId);
           if (existing && ps.approvedRevisionId === revisionId && ps.status === "approved") return existing;
           if (ps.status === "blocked") throw new ConflictError("Blocked piece cannot be approved");
           if (ps.latestRevisionId !== revisionId) throw new ConflictError("Only the latest revision can be approved");
+          if (ps.reviewRequest?.revisionId === revisionId) throw new ConflictError("Changes were requested on this revision; a new revision must be approved");
           // Arabic text is a draft until a human reviews this exact revision. English-only revisions are not affected.
           if (r.fields.caption_ar && !arabicReviewed.has(r.id)) throw new ConflictError("Arabic review is required for this exact revision before approval");
           const a: Approval = freeze({
@@ -553,6 +594,8 @@ export function createStudio(deps: StudioDeps): Studio {
     api.content.applyComments = asyncFn(api.content.applyComments); // allocates P-* ids, so its counter must commit
     api.content.acceptProposal = sync(api.content.acceptProposal);
     api.arabic.markReviewed = sync(api.arabic.markReviewed);
+    api.review.submit = sync(api.review.submit);
+    api.review.requestChanges = sync(api.review.requestChanges);
     api.approvals.approve = sync(api.approvals.approve);
     api.clientDecisions.record = sync(api.clientDecisions.record);
     return api;
@@ -603,7 +646,7 @@ export function createStudio(deps: StudioDeps): Studio {
         allClients() {
           const rows = [...clients.values()]
             .filter((c) => isMember(memberId, c.id))
-            .flatMap((c) => [...c.pieces.values()].map((p) => freeze({ ...pieceView(p), clientLabel: c.label })));
+            .flatMap((c) => [...c.pieces.values()].map((p) => freeze({ ...pieceView(p, canSeeReviewNote(memberId, c.id)), clientLabel: c.label })));
           return { listPieces: () => rows.slice().sort((a, b) => a.clientId.localeCompare(b.clientId) || a.id.localeCompare(b.id)) };
         },
       };

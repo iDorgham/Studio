@@ -245,6 +245,20 @@ code { overflow-wrap: anywhere; }
             caption_en: en.value, caption_ar: ar.value },
             function (b) { return "Saved " + p.id + " as revision " + b.id + " (number " + b.number + ")."; });
         } });
+      // A revision that had changes requested cannot be resubmitted as-is (the server refuses it): edit it first.
+      var refusedHere = !!p.reviewRequest && p.reviewRequest.revisionId === rev.id;
+      var submitBtn = node("button", { type: "button", text: "Submit for review", props: { disabled: ro || p.status !== "draft" || refusedHere },
+        on: function () {
+          act("POST", "/api/submit", { client: current.client.id, pieceId: p.id, revisionId: rev.id },
+            function (b) { return "Submitted " + b.id + " for review (status " + b.status + ")."; });
+        } });
+      var rrNote = node("textarea", { id: "rr-" + p.id, rows: "2", "aria-label": "Internal note for changes on " + p.id,
+        props: { value: "", readOnly: ro } });
+      var requestBtn = node("button", { type: "button", text: "Request changes (internal)", props: { disabled: ro || p.status !== "in_review" },
+        on: function () {
+          act("POST", "/api/review/request-changes", { client: current.client.id, pieceId: p.id, revisionId: rev.id, note: rrNote.value },
+            function (b) { return "Changes requested on " + b.id + "; it is draft again. Edit to create a new revision, then submit it."; });
+        } });
       var approveBtn = node("button", { type: "button", text: "Approve this revision", props: { disabled: ro || p.status === "blocked" || approvedHere || arabicNeeded },
         on: function () {
           act("POST", "/api/approval", { client: current.client.id, pieceId: p.id, revisionId: rev.id },
@@ -270,7 +284,10 @@ code { overflow-wrap: anywhere; }
         en,
         node("label", { "for": "ar-" + p.id, text: "Caption (Egyptian Arabic)" }),
         ar,
-        node("div", null, [saveBtn, arBtn, approveBtn])
+        p.reviewRequest ? node("p", { cls: "meta", text: "Internal changes requested on revision " + p.reviewRequest.revisionId + ": " + p.reviewRequest.note }) : null,
+        node("label", { "for": "rr-" + p.id, text: "Internal note for changes (owner, not shown to clients)" }),
+        rrNote,
+        node("div", null, [saveBtn, submitBtn, requestBtn, arBtn, approveBtn])
       ]));
     });
   }

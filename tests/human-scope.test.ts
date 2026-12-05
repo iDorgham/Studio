@@ -63,7 +63,7 @@ describe("human scope: a staff employee with Friends membership only", () => {
   });
 
   it("keeps its own normal path: save an English-only revision, approve it, and see it in the Friends export; it cannot set Arabic reviewed", () => {
-    const { studio } = setup();
+    const { studio, dorgham } = setup();
     const f = studio.session(STAFF).forClient("friends");
     const piece = f.listPieces(WEEK)[0]!;
     // P0: only the owner marks Arabic reviewed, so staff work on English-only revisions (Arabic is cleared with "").
@@ -73,7 +73,9 @@ describe("human scope: a staff employee with Friends membership only", () => {
     });
     expect(rev.fields.caption_ar).toBeUndefined();
     expect(() => f.arabic.markReviewed(rev.id)).toThrow(ForbiddenError);
-    expect(f.approvals.approve(piece.id, rev.id).approvedBy).toBe(STAFF);
+    // P0: final approval is owner-only. Staff in scope can draft and submit but cannot approve; the owner approves this exact revision.
+    expect(() => f.approvals.approve(piece.id, rev.id)).toThrow(ForbiddenError);
+    studio.session(dorgham).forClient("friends").approvals.approve(piece.id, rev.id);
     const exp = f.exports.build(WEEK);
     expect(exp.manifest.revisions.map((r) => r.pieceId)).toContain(piece.id);
   });

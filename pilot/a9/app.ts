@@ -14,6 +14,7 @@ import {
 } from "@studio/core";
 import { initStudioStore, openStudioStore, validateProposal } from "@studio/adapters";
 import { UI_PAGE } from "./page";
+import { evaluateWriteRequest } from "./write-policy";
 
 export const PILOT_WEEK = "2027-01-04";
 export const SYNTHETIC_NOW = "2027-01-04T08:00:00+02:00";
@@ -304,6 +305,22 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
 
   async function handle(req: IncomingMessage, res: ServerResponse, expectedHost: string): Promise<void> {
     if (req.headers.host !== expectedHost) { send(res, 403, { error: "Host not allowed" }); return; }
+    if (req.method === "POST") {
+      // Decided from headers alone, before any body is read or any mutation runs. The trusted origin comes from the bound
+      // address and port this server listens on, never from the caller's Host or the UI.
+      const verdict = evaluateWriteRequest({
+        method: req.method,
+        origin: req.headers.origin,
+        contentType: req.headers["content-type"],
+        contentEncoding: req.headers["content-encoding"],
+        secFetchSite: req.headers["sec-fetch-site"],
+      }, `http://${expectedHost}`);
+      if (!verdict.allowed) {
+        res.setHeader("connection", "close");
+        send(res, verdict.status, { error: verdict.message });
+        return;
+      }
+    }
     const url = new URL(req.url ?? "/", `http://${expectedHost}`);
     if (req.method === "GET" && url.pathname === "/") {
       res.writeHead(200, {

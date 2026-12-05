@@ -26,7 +26,8 @@ afterAll(async () => {
 async function call(base: string, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
   const res = await fetch(base + path, {
     method,
-    headers: body === undefined ? {} : { "content-type": "application/json" },
+    // A same-origin JSON write, as the browser UI sends it: the exact server origin and application/json.
+    headers: body === undefined ? {} : { origin: base, "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, json: await res.json() };
@@ -167,7 +168,7 @@ describe("A9 pilot: owner walkthrough over the local UI API", () => {
   });
 
   it("bad requests are refused: a non-JSON body, a host other than 127.0.0.1, and an unknown client id", async () => {
-    const bad = await fetch(owner.url + "/api/draft", { method: "POST", headers: { "content-type": "application/json" }, body: "not json" });
+    const bad = await fetch(owner.url + "/api/draft", { method: "POST", headers: { origin: owner.url, "content-type": "application/json" }, body: "not json" });
     expect(bad.status).toBe(400);
     const hostStatus = await new Promise<number>((resolve, reject) => {
       const req = httpRequest({ host: "127.0.0.1", port: Number(new URL(owner.url).port), path: "/api/session", headers: { host: "evil.example" } }, (res) => {
@@ -242,5 +243,58 @@ describe("A9 pilot: Friends scope is enforced on the server, with no Lodge data 
     expect(child.indexSha).toBe(shared.exportIndexSha);
     expect(child.revisionIds).toEqual([shared.reviewedRevisionId]);
     expect(child.decisionId).toBe(shared.decisionId);
+  });
+});
+
+describe("A9 pilot: write requests are refused before any body is read; ordinary same-origin writes still work", () => {
+  const originDir = mkdtempSync(join(tmpdir(), "studio-a9-origin-"));
+  const originDb = join(originDir, "pilot.db");
+  let server: PilotServer;
+
+  beforeAll(async () => {
+    initPilotStore(originDb, repoRoot);
+    server = await startPilot({ dbPath: originDb, repoRoot, persona: "owner", port: 0 });
+  });
+  afterAll(async () => {
+    await server?.close().catch(() => undefined);
+    rmSync(originDir, { recursive: true, force: true });
+  });
+
+  // Raw HTTP, so the test controls exactly which metadata is sent. Returns the status only.
+  function rawPost(headers: Record<string, string>, body: string): Promise<number> {
+    const port = Number(new URL(server.url).port);
+    return new Promise<number>((resolve, reject) => {
+      const req = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/api/finding/decide", headers: { host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+  }
+  const decision = { client: "lodge", findingId: "R-02", decision: "accepted" };
+  const decisionOf = async () => {
+    const w = await call(server.url, "GET", `/api/week?client=lodge&week=${WEEK}`);
+    return w.json.findings.find((f: any) => f.id === "R-02").decision;
+  };
+
+  it("a missing Origin, a foreign Origin, a cross-site fetch and a wrong media type are all refused, and nothing is recorded", async () => {
+    expect(await decisionOf()).toBe("undecided");
+    const json = { "content-type": "application/json" };
+    const body = JSON.stringify(decision);
+    expect(await rawPost(json, body)).toBe(403);
+    expect(await rawPost({ ...json, origin: "http://localhost:" + new URL(server.url).port }, body)).toBe(403);
+    expect(await rawPost({ ...json, origin: server.url, "sec-fetch-site": "cross-site" }, body)).toBe(403);
+    expect(await rawPost({ "content-type": "text/plain", origin: server.url }, body)).toBe(415);
+    expect(await rawPost({ origin: server.url }, body)).toBe(415);
+    expect(await decisionOf()).toBe("undecided");
+  });
+
+  it("an ordinary same-origin JSON write from the server's own origin is accepted and changes state", async () => {
+    const res = await fetch(server.url + "/api/finding/decide", {
+      method: "POST", headers: { origin: server.url, "content-type": "application/json" }, body: JSON.stringify(decision),
+    });
+    expect(res.status).toBe(200);
+    expect(await decisionOf()).toBe("accepted");
   });
 });

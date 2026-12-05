@@ -309,7 +309,31 @@ code { overflow-wrap: anywhere; }
     });
     if (!b.manifest.revisions.length && !b.manifest.skipped.length) list.appendChild(node("li", { text: "No pieces in this week." }));
     out.appendChild(list);
-    out.appendChild(node("iframe", { title: "Export preview (synthetic)", sandbox: "", srcdoc: b.indexHtml }));
+    var frame = node("iframe", { title: "Export preview (synthetic)", sandbox: "", srcdoc: b.indexHtml });
+    var region = node("div", { id: "export-preview", role: "region", "aria-label": "Export preview (synthetic)" }, [frame]);
+    region.hidden = true;
+    var toggle = node("button", { type: "button", id: "export-preview-toggle", "aria-expanded": "false", "aria-controls": "export-preview", text: "Show export preview" });
+    function setPreview(open) {
+      region.hidden = !open;
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.textContent = open ? "Hide export preview" : "Show export preview";
+    }
+    toggle.addEventListener("click", function () { setPreview(region.hidden); });
+    var download = node("button", { type: "button", id: "export-download", text: "Download approved export (HTML)" });
+    download.addEventListener("click", function () {
+      var blob = new Blob([b.indexHtml], { type: "text/html;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var link = node("a", { href: url, download: "studio-export-" + clientId() + "-" + WEEK + ".html" });
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    });
+    var controls = node("div", null, [toggle, download, region]);
+    controls.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !region.hidden) { setPreview(false); toggle.focus(); }
+    });
+    out.appendChild(controls);
   }
 
   $("load").addEventListener("click", load);

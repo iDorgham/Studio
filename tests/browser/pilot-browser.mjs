@@ -13,7 +13,8 @@
 // Environment: STUDIO_CHROME = path to chrome.exe (default: the standard Windows Chrome install path).
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdirSync, writeFileSync, existsSync, statSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, statSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -123,7 +124,8 @@ const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
 let seq = 0;
 const pending = new Map();
-ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } };
+const events = []; // CDP notifications (no id): used to prove the download sent no request to the server
+ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } else if (!m.id) events.push(m); };
 const cdp = (method, params = {}) => new Promise((res, rej) => {
   const id = ++seq;
   pending.set(id, (m) => (m.error ? rej(new Error(method + ": " + m.error.message)) : res(m.result)));
@@ -131,6 +133,7 @@ const cdp = (method, params = {}) => new Promise((res, rej) => {
 });
 await cdp("Page.enable");
 await cdp("Runtime.enable");
+await cdp("Network.enable");
 const ev = async (expr) => {
   const r = await cdp("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
   if (r.exceptionDetails) throw new Error("page script error: " + (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text));
@@ -168,6 +171,65 @@ async function shot(name) {
   check(`screenshot written: ${name}`, statSync(p).size > 1000);
 }
 const msgText = () => ev(`document.getElementById('msg').textContent`);
+const activeInfo = () => ev(`(() => { const el = document.activeElement; return { id: el.id, tag: el.tagName, text: (el.textContent || '').trim().slice(0, 60), expanded: el.getAttribute('aria-expanded') }; })()`);
+const shiftTab = () => key("Tab", "Tab", 9, 8); // Shift modifier = 8 in CDP
+async function waitForFile(path, ms = 15000) {
+  const t = Date.now();
+  while (Date.now() - t < ms) { if (existsSync(path) && statSync(path).size > 0) return; await sleep(150); }
+  throw new Error("download did not arrive: " + path);
+}
+// Keyboard-only export path: Build export (already focused) -> preview toggle -> download -> Escape closes and restores focus.
+// Downloads go to a scratch folder; the bytes are compared with the server's export for the same state.
+async function exportKeyboard(label, dir, client) {
+  mkdirSync(dir, { recursive: true });
+  const expectedSha = await ev(`fetch('/api/export?client=${client}&week=${WEEK}').then(r => r.json()).then(j => j.hashes.indexHtml)`);
+  await ev(`document.getElementById('export').focus(), true`);
+  await tab();
+  let a = await activeInfo();
+  check(`${label}: Tab from Build export reaches the preview toggle (collapsed)`, a.id === "export-preview-toggle" && a.expanded === "false", a);
+  await enter();
+  const open = await ev(`(() => { const t = document.getElementById('export-preview-toggle'); const r = document.getElementById('export-preview'); const f = r.querySelector('iframe'); return { expanded: t.getAttribute('aria-expanded'), visible: !r.hidden, sandbox: f ? f.getAttribute('sandbox') : null, label: t.textContent.trim() }; })()`);
+  check(`${label}: Enter opens the preview; the frame stays sandboxed with no permissions`, open.expanded === "true" && open.visible && open.sandbox === "", open);
+  await tab();
+  a = await activeInfo();
+  check(`${label}: Tab moves to the local download control`, a.id === "export-download", a);
+  await cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: dir });
+  const mark = events.length;
+  await enter();
+  const name = `studio-export-${client}-${WEEK}.html`;
+  const file = join(dir, name);
+  await waitForFile(file);
+  const bytes = readFileSync(file);
+  const text = bytes.toString("utf8");
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  check(`${label}: downloaded bytes equal the server's export for this state`, sha === expectedSha, { file: name, sha });
+  const posts = events.slice(mark).filter((e) => e.method === "Network.requestWillBeSent" && e.params.request.method !== "GET");
+  check(`${label}: the download sent no request to the server`, posts.length === 0, posts.map((p) => p.params.request.method + " " + p.params.request.url));
+  if (client === "lodge") {
+    check(`${label}: download holds the approved reviewed English text`, text.includes("Synthetic reviewed line, warmer."));
+    check(`${label}: download holds no unapproved draft text`, !text.includes("SYNTHETIC draft for LDG-03"));
+    check(`${label}: download holds no blocked piece caption`, !text.includes("Slow-cooked"));
+  } else {
+    check(`${label}: Friends download holds no Lodge content`, !/LDG-|The Lodge/.test(text));
+  }
+  await shiftTab();
+  a = await activeInfo();
+  check(`${label}: Shift+Tab returns to the preview toggle`, a.id === "export-preview-toggle", a);
+  await key("Escape", "Escape", 27);
+  const closed = await ev(`(() => { const t = document.getElementById('export-preview-toggle'); return { expanded: t.getAttribute('aria-expanded'), hidden: document.getElementById('export-preview').hidden, focused: document.activeElement === t }; })()`);
+  check(`${label}: Escape closes the preview and focus stays on the toggle`, closed.expanded === "false" && closed.hidden && closed.focused, closed);
+  await enter();
+  check(`${label}: the toggle reopens with Enter`, (await ev(`document.getElementById('export-preview-toggle').getAttribute('aria-expanded')`)) === "true");
+  await key("Escape", "Escape", 27);
+  await tab(); // from the toggle to the download control, then out of the export section
+  await tab();
+  // Tab past the last control either leaves the document (body) or wraps to an earlier control. Both mean no control follows the
+  // download button in DOM order; headless Chrome differs between the two per viewport, so accept either and say which happened.
+  const after = await ev(`(() => { const list = ${focusableList}; const dl = document.getElementById('export-download'); const a = document.activeElement; const at = list.indexOf(a);
+    return { leftDocument: a === document.body || a === document.documentElement, wrappedToEarlier: at >= 0 && at < list.indexOf(dl), id: a.id, text: (a.textContent || '').trim().slice(0, 40) }; })()`);
+  check(`${label}: after the download control, Tab goes past the last export control (no further in-page control)`, after.leftDocument || after.wrappedToEarlier, after);
+  return { sha, name };
+}
 const byText = (container, label) => `[...${container}.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
 const lodgeCard = `[...document.querySelectorAll('#pieces article.card')].find(a => a.textContent.includes('LDG-03'))`;
 // Enumerated controls: links, buttons, selects, textareas and inputs. The export preview <iframe> is deliberately NOT enumerated:
@@ -241,6 +303,8 @@ try {
   await waitFor(`document.querySelector('#export-out code')`);
   FINAL.pack1 = await ev(`document.querySelector('#export-out code').textContent`);
   check("export contains only the approved current revision", (await ev(`[...document.querySelectorAll('#export-out li')].map(l => l.textContent).join(' | ')`)).includes("LDG-03 · revision REV-"));
+  const desk = await exportKeyboard("owner-desktop-1440", join(OUT, "downloads", "owner-desktop-1440"), "lodge");
+  FINAL.desktopSha = desk.sha;
   check("desktop has no horizontal overflow", !(await ev(`document.documentElement.scrollWidth > document.documentElement.clientWidth`)));
   const dirs = await ev(`(() => { const a = document.getElementById('ar-LDG-03'); const e = document.getElementById('en-LDG-03'); return { ar: [a.dir, a.lang, getComputedStyle(a).direction], en: [e.dir, e.lang, getComputedStyle(e).direction] }; })()`);
   check("Arabic caption is rtl/ar and English is ltr/en at desktop", JSON.stringify(dirs.ar) === '["rtl","ar","rtl"]' && JSON.stringify(dirs.en) === '["ltr","en","ltr"]', dirs);
@@ -259,6 +323,8 @@ try {
   FINAL.pack2 = await ev(`document.querySelector('#export-out code').textContent`);
   const expectedPack = SELFTEST ? "0".repeat(64) : FINAL.pack1;
   check("export hash after restart equals the hash before restart", FINAL.pack2 === expectedPack, { before: FINAL.pack1, after: FINAL.pack2 });
+  const hand = await exportKeyboard("owner-handset-390", join(OUT, "downloads", "owner-handset-390"), "lodge");
+  check("download after restart is byte-identical to the download before restart", hand.sha === FINAL.desktopSha, { before: FINAL.desktopSha, after: hand.sha });
   check("approval and decision survive the restart", (await ev(`[...document.querySelectorAll('#pieces article.card')].find(a => a.textContent.includes('LDG-03')).querySelector('p.meta').textContent`)).includes("Approved: this revision"));
   check("handset 390 has no horizontal overflow", !(await ev(`document.documentElement.scrollWidth > document.documentElement.clientWidth`)));
   await tabCoverage("owner-handset-390");
@@ -276,6 +342,9 @@ try {
   check("Friends draft control is disabled", await ev(`document.getElementById('draft').disabled === true`));
   check("Friends Lodge request is not found (same as an unknown client)", (await ev(`fetch('/api/week?client=lodge&week=${WEEK}').then(r => r.status)`)) === 404);
   check("Friends export of Lodge is not found", (await ev(`fetch('/api/export?client=lodge&week=${WEEK}').then(r => r.status)`)) === 404);
+  await focusAndActivate(`document.getElementById('export')`, enter);
+  await waitFor(`document.querySelector('#export-out code')`);
+  await exportKeyboard("friends-desktop-1440", join(OUT, "downloads", "friends-desktop-1440"), "friends");
   await tabCoverage("friends-desktop-1440");
   await shot("friends-desktop-1440.png");
   await viewport(friends.url + "/", HANDSET);

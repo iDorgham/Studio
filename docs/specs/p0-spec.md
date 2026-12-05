@@ -1,6 +1,6 @@
 # P0 spec: STUDIO-PILOT-01 (executable by tests/)
 
-Status: draft for Dorgham's review. Source: PRD v1.1 + docs/review/prd-v1.2-change-list.md + decisions in PLAN.md. Tests in `tests/` are the executable form of this spec; they are red by design (every entry point throws `NOT_IMPLEMENTED`) until step 3.
+Status: draft for Dorgham's review. Source: PRD v1.1 + docs/review/prd-v1.2-change-list.md + decisions in PLAN.md. Tests in `tests/` are the executable form of this spec. The synthetic P0 pilot is implemented for review. The acceptance map in section 3 links each area to its executable tests.
 
 ## 1. Scope
 One operator (Dorgham), two isolated client scopes (lodge, friends). Production of one Lodge week (2027-01-04 to 2027-01-10, Monday to Sunday, Africa/Cairo). Friends is an isolation check only. No publishing, spend, credentials, deployment, calendar/timeline, channel previews or simulated receipts.

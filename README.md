@@ -200,7 +200,7 @@ The Playwright suite and the real Claude CLI call are out of scope for Step 3.
 - [x] Workspace, PRD, specs and synthetic fixtures
 - [x] P0 spec and failing acceptance tests
 - [x] Implementation handoff for Step 3
-- [ ] Approve the stack (recommended: TypeScript web app, SQLite behind a repository interface, one server-side data-access layer that enforces client scope)
+- [x] Stack approved (TypeScript web app, SQLite behind a repository interface, one server-side data-access layer that enforces client scope). Store layout, persistence rules and export format are still open.
 - [ ] Approve the two P0 exceptions: configurable text provider and allowlisted public fetch
 - [x] Implement P0 until `pnpm test` is fully green (merged in PR #2)
 - [ ] Web UI for the P0 walkthrough, with Playwright acceptance

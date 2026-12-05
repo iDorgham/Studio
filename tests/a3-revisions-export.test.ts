@@ -9,6 +9,7 @@ describe("A3 revisions, approval immutability, export (P0)", () => {
     const s = studio.session(dorgham).forClient("lodge");
     const piece = s.getPiece("LDG-03");
     const r1 = s.getRevision(piece.latestRevisionId);
+    s.arabic.markReviewed(r1.id); // Arabic text present: a human reviews this exact revision first (A32)
     const approval = s.approvals.approve("LDG-03", r1.id);
     expect(approval.contentHash).toBe(r1.contentHash);
 
@@ -49,6 +50,7 @@ describe("A3 revisions, approval immutability, export (P0)", () => {
     const { studio, dorgham } = createTestStudio();
     const s = studio.session(dorgham).forClient("lodge");
     const r = s.getRevision(s.getPiece("LDG-03").latestRevisionId);
+    s.arabic.markReviewed(r.id);
     s.approvals.approve("LDG-03", r.id);
     const pack = s.exports.build(WEEK);
     const row = pack.manifest.revisions.find((x) => x.pieceId === "LDG-03")!;
@@ -62,7 +64,9 @@ describe("A3 revisions, approval immutability, export (P0)", () => {
   it("unapproved and blocked pieces are skipped with a reason, not exported", () => {
     const { studio, dorgham } = createTestStudio();
     const s = studio.session(dorgham).forClient("lodge");
-    s.approvals.approve("LDG-03", s.getPiece("LDG-03").latestRevisionId);
+    const r0 = s.getPiece("LDG-03").latestRevisionId;
+    s.arabic.markReviewed(r0);
+    s.approvals.approve("LDG-03", r0);
     const pack = s.exports.build(WEEK);
     expect(pack.manifest.revisions.map((x) => x.pieceId)).toEqual(["LDG-03"]);
     expect(pack.manifest.skipped).toEqual(expect.arrayContaining([
@@ -74,7 +78,9 @@ describe("A3 revisions, approval immutability, export (P0)", () => {
   it("the export is deterministic for identical inputs", () => {
     const { studio, dorgham } = createTestStudio();
     const s = studio.session(dorgham).forClient("lodge");
-    s.approvals.approve("LDG-03", s.getPiece("LDG-03").latestRevisionId);
+    const r0 = s.getPiece("LDG-03").latestRevisionId;
+    s.arabic.markReviewed(r0);
+    s.approvals.approve("LDG-03", r0);
     expect(s.exports.build(WEEK).manifest.packHash).toBe(s.exports.build(WEEK).manifest.packHash);
   });
 });
@@ -84,6 +90,7 @@ describe("A3 export never ships a stale approval", () => {
     const { studio, dorgham } = createTestStudio();
     const s = studio.session(dorgham).forClient("lodge");
     const r1 = s.getPiece("LDG-03").latestRevisionId;
+    s.arabic.markReviewed(r1);
     s.approvals.approve("LDG-03", r1);
     s.saveRevision("LDG-03", { baseRevisionId: r1, fields: { caption_en: "changed after approval" } });
     const pack = s.exports.build(WEEK);

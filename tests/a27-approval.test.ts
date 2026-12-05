@@ -7,7 +7,9 @@ describe("A27 approval authority", () => {
   it("approve + export emit no publish, paid, message or connection effect", () => {
     const { studio, dorgham } = createTestStudio();
     const s = studio.session(dorgham).forClient("lodge");
-    s.approvals.approve("LDG-03", s.getPiece("LDG-03").latestRevisionId);
+    const r0 = s.getPiece("LDG-03").latestRevisionId;
+    s.arabic.markReviewed(r0); // LDG-03 has Arabic text, so a human reviews this exact revision first (A32)
+    s.approvals.approve("LDG-03", r0);
     s.exports.build("2027-01-04");
     expect(studio.externalEffects()).toEqual([]);
   });
@@ -16,6 +18,7 @@ describe("A27 approval authority", () => {
     const { studio, dorgham } = createTestStudio();
     const s = studio.session(dorgham).forClient("lodge");
     const r = s.getPiece("LDG-03").latestRevisionId;
+    s.arabic.markReviewed(r);
     s.approvals.approve("LDG-03", r);
     const r2 = s.saveRevision("LDG-03", { baseRevisionId: r, fields: { caption_en: "edited" } });
     expect(() => s.approvals.approve("LDG-03", r)).toThrow(ConflictError); // r is no longer the latest
@@ -33,6 +36,7 @@ describe("A27 approval authority", () => {
     const { studio, dorgham } = createTestStudio();
     const lodge = studio.session(dorgham).forClient("lodge");
     const friends = studio.session(dorgham).forClient("friends");
+    lodge.arabic.markReviewed(lodge.getPiece("LDG-03").latestRevisionId);
     const a = lodge.approvals.approve("LDG-03", lodge.getPiece("LDG-03").latestRevisionId);
     expect(() => friends.clientDecisions.record({ approvalId: a.id, channel: "whatsapp", outcome: "approved", note: "x" })).toThrow(NotFoundError);
   });

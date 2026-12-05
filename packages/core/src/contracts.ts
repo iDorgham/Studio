@@ -57,7 +57,8 @@ export interface ProposalEntry { pieceId: string; fields: Partial<Fields> }
 export interface TextProvider { generate(req: TextRequest): Promise<ProposalEntry[]> }
 export interface Clock { now(): string }
 
-export interface SeedMember { id: MemberId; name: string }
+/** role "owner" marks the explicitly authorized owner (human only). Any other seeded human is staff: scope comes from grants only. */
+export interface SeedMember { id: MemberId; name: string; role?: "owner" }
 export interface SeedPiece { id: string; date: string; format: string; status: PieceStatus; fields: Fields }
 export interface SeedFinding extends Omit<Finding, "decision" | "decidedBy" | "decidedAt" | "decisionNote"> {}
 /** allowlist is the client's own list of hostnames it may be fetched from. Empty by default: nothing is fetched until a domain is added. */
@@ -70,7 +71,8 @@ export interface StoredClientData {
   def: { id: ClientId; label: string; brandGuide: string; allowlist: string[] };
   pieces: StoredPiece[]; revisions: Omit<Revision, "arabicReviewed">[]; findings: Finding[]; approvals: Approval[]; decisions: ClientDecision[]; arabicReviewed: string[];
 }
-export interface StoredOrg { members: StoredMember[]; grants: StoredGrant[]; counter: number }
+/** owners: member IDs holding the explicit owner role. Optional so stores written before the role existed still load (they have no owner). */
+export interface StoredOrg { members: StoredMember[]; grants: StoredGrant[]; counter: number; owners?: MemberId[] }
 /** Persistence port. Reads and writes are scoped: loadClient and commit work on one client's rows at a time. commit is atomic. */
 export interface StudioStore {
   isSeeded(): boolean;

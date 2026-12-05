@@ -112,6 +112,8 @@ export function openStudioStore(path: string): StudioStore {
         memberId: String(r.member_id), capability: r.capability as never, clientId: String(r.client_id),
       })),
       counter: Number(q("SELECT value FROM meta WHERE key = 'counter'")[0]!.value),
+      // Owner markers live in the existing meta table as owner:<memberId> rows, so the v1 layout is unchanged.
+      owners: q("SELECT key FROM meta WHERE key LIKE 'owner:%' ORDER BY rowid").map((r) => String(r.key).slice("owner:".length)),
     }),
     loadClient: (clientId) => {
       const def = q("SELECT id, label, brand_guide, allowlist FROM clients WHERE id = ?", clientId)[0];
@@ -134,6 +136,8 @@ export function openStudioStore(path: string): StudioStore {
         for (const m of change.org.members) run("INSERT INTO members VALUES (?, ?, ?, ?, ?, ?)", m.id, m.kind, m.name, m.active ? 1 : 0, m.adapterId ?? null, m.accountableMemberId ?? null);
         for (const g of change.org.grants) run("INSERT INTO grants VALUES (?, ?, ?)", g.memberId, g.capability, g.clientId);
         run("INSERT OR REPLACE INTO meta (key, value) VALUES ('counter', ?)", String(change.org.counter));
+        db.exec("DELETE FROM meta WHERE key LIKE 'owner:%'");
+        for (const id of change.org.owners ?? []) run("INSERT INTO meta (key, value) VALUES (?, '1')", `owner:${id}`);
         for (const c of change.clients) {
           const id = c.def.id;
           run("INSERT OR REPLACE INTO clients VALUES (?, ?, ?, ?)", id, c.def.label, c.def.brandGuide, JSON.stringify(c.def.allowlist));

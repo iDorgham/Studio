@@ -44,6 +44,7 @@ describe("A12 scoped batch edits", () => {
     const ctx = createTestStudio(); withContentAgent(ctx);
     const s = ctx.studio.session(ctx.dorgham).forClient("lodge");
     const r1 = s.getPiece("LDG-03").latestRevisionId;
+    s.arabic.markReviewed(r1); // LDG-03 has Arabic text: a human reviews the exact revision before approval (A32)
     s.approvals.approve("LDG-03", r1);
     ctx.fakeText.nextOutput({ proposals: [{ pieceId: "LDG-03", fields: { caption_en: "New text" } }] });
     const set = await s.content.applyComments([{ pieceId: "LDG-03", field: "caption_en", instruction: "new" }]);

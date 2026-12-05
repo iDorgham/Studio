@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createStudio } from "@studio/core";
-import type { MemberId, Fields, PieceStatus, SeedClient, SeedFinding, SeedPiece, SourceFetcher, Studio, TextProvider, TextRequest, ProposalEntry } from "@studio/core";
+import type { MemberId, Fields, PieceStatus, SeedClient, SeedFinding, SeedPiece, SourceFetcher, Studio, StudioStore, TextProvider, TextRequest, ProposalEntry } from "@studio/core";
 import { buildFetcher, validateProposal, type FetchTransport } from "@studio/adapters";
 
 export type { TextRequest } from "@studio/core";
@@ -82,7 +82,7 @@ function fakeProvider(requests: TextRequest[], queue: unknown[]): TextProvider {
 
 /** Seeds: Dorgham (human, all approvals), clients "lodge" and "friends" loaded from fixtures/ (11 pieces each),
  *  Lodge research brief (R-01..R-05), a fake text adapter id "fake-text", a fake fetch transport. No agents registered. Clock default 2027-01-04T08:00:00+02:00. */
-export function createTestStudio(opts: { now?: string; providers?: Record<string, TextProvider>; allowlist?: string[]; fetcher?: SourceFetcher } = {}): TestContext {
+export function createTestStudio(opts: { now?: string; providers?: Record<string, TextProvider>; allowlist?: string[]; fetcher?: SourceFetcher; store?: StudioStore } = {}): TestContext {
   let current = opts.now ?? "2027-01-04T08:00:00+02:00";
   const clock = { now: () => current, set(iso: string) { current = iso; } };
   const requests: TextRequest[] = [];
@@ -112,6 +112,7 @@ export function createTestStudio(opts: { now?: string; providers?: Record<string
     providers: { "fake-text": fakeProvider(requests, queue), ...(opts.providers ?? {}) },
     seed: { members: [{ id: "dorgham", name: "Dorgham" }], clients },
     fetcher,
+    store: opts.store,
   });
 
   return { studio, dorgham: "dorgham", clock, fakeText, fetchTransport };

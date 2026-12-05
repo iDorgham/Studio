@@ -68,7 +68,7 @@ export interface StoredGrant { memberId: MemberId; capability: Capability; clien
 export interface StoredPiece { id: string; clientId: ClientId; date: string; format: string; status: PieceStatus; latestRevisionId: string; approvedRevisionId: string | null; reopenedFields: FieldName[] }
 export interface StoredClientData {
   def: { id: ClientId; label: string; brandGuide: string; allowlist: string[] };
-  pieces: StoredPiece[]; revisions: Revision[]; findings: Finding[]; approvals: Approval[]; decisions: ClientDecision[]; arabicReviewed: string[];
+  pieces: StoredPiece[]; revisions: Omit<Revision, "arabicReviewed">[]; findings: Finding[]; approvals: Approval[]; decisions: ClientDecision[]; arabicReviewed: string[];
 }
 export interface StoredOrg { members: StoredMember[]; grants: StoredGrant[]; counter: number }
 /** Persistence port. Reads and writes are scoped: loadClient and commit work on one client's rows at a time. commit is atomic. */

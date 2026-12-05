@@ -58,6 +58,29 @@ describe("init, open, and refusals leave the file untouched", () => {
     expect(reasonOf(() => openStudioStore(path))).toBe("incompatible");
     expect(sha(readFileSync(path))).toBe(before);
   });
+
+  it.each([
+    ["missing-table", "a v1 table is missing", (db: DatabaseSync) => db.exec("DROP TABLE grants")],
+    ["bad-seeded", "the seeded flag is not 0 or 1", (db: DatabaseSync) => db.prepare("UPDATE meta SET value = '2' WHERE key = 'seeded'").run()],
+    ["bad-counter", "the counter is not a number", (db: DatabaseSync) => db.prepare("UPDATE meta SET value = 'abc' WHERE key = 'counter'").run()],
+  ])("open refuses a damaged store (%s) and leaves the file unchanged", (name, _label, damage) => {
+    const path = join(dir, `damaged-${name}.db`);
+    initStudioStore(path);
+    const db = new DatabaseSync(path);
+    damage(db);
+    db.close();
+    const before = sha(readFileSync(path));
+    expect(reasonOf(() => openStudioStore(path))).toBe("corrupt");
+    expect(sha(readFileSync(path))).toBe(before);
+  });
+
+  it("init refuses to overwrite an existing file even when it is not a store", () => {
+    const path = join(dir, "not-a-store.db");
+    writeFileSync(path, "keep me\n");
+    const before = sha(readFileSync(path));
+    expect(reasonOf(() => initStudioStore(path))).toBe("exists");
+    expect(sha(readFileSync(path))).toBe(before);
+  });
 });
 
 describe("Lodge (synthetic) state survives a fresh process, and Friends stays separate", () => {
@@ -120,27 +143,42 @@ describe("Lodge (synthetic) state survives a fresh process, and Friends stays se
   });
 });
 
-describe("a failed commit rolls back and writes nothing", () => {
-  it("approve fails when the commit fails, the piece is unchanged, and a later retry succeeds", async () => {
+describe("a failed commit rolls back inside SQLite and writes nothing", () => {
+  it("a failure after writes begin leaves the file and memory unchanged; after reopening, a retry succeeds", () => {
     const path = join(dir, "rollback.db");
     initStudioStore(path);
-    const real = openStudioStore(path);
-    let failNext = false;
-    const flaky = { ...real, commit: (x: Parameters<typeof real.commit>[0]) => { if (failNext) throw new Error("injected storage failure"); return real.commit(x); } };
-    const ctx = createTestStudio({ store: flaky });
+    const store = openStudioStore(path);
+    const ctx = createTestStudio({ store });
     const lodge = ctx.studio.session(ctx.dorgham).forClient("lodge");
     const before = lodge.getPiece("LDG-03");
-    failNext = true;
-    expect(() => lodge.approvals.approve("LDG-03", before.latestRevisionId)).toThrow("injected storage failure");
-    expect(lodge.getPiece("LDG-03").status).toBe(before.status);
+
+    // Make the real commit fail in SQLite, after its DELETEs and earlier INSERTs have run in the transaction.
+    const sabotage = new DatabaseSync(path);
+    sabotage.exec("CREATE TRIGGER fail_approvals BEFORE INSERT ON approvals BEGIN SELECT RAISE(ABORT, 'injected storage failure'); END");
+    sabotage.close();
+
+    expect(() => lodge.approvals.approve("LDG-03", before.latestRevisionId)).toThrow(/injected storage failure/);
+    expect(lodge.getPiece("LDG-03")).toEqual(before);
     expect(lodge.approvals.get("LDG-03")).toBeNull();
-    failNext = false;
-    expect(lodge.approvals.approve("LDG-03", before.latestRevisionId).revisionId).toBe(before.latestRevisionId);
-    real.close();
+    store.close();
+
+    // Reopen before retrying: the file must show the state from before the failed call.
     const reopenedStore = openStudioStore(path);
-    const reopened = createTestStudio({ store: reopenedStore }).studio.session("dorgham").forClient("lodge");
-    expect(reopened.approvals.get("LDG-03")?.revisionId).toBe(before.latestRevisionId);
+    const reopenedCtx = createTestStudio({ store: reopenedStore });
+    const reopened = reopenedCtx.studio.session(reopenedCtx.dorgham).forClient("lodge");
+    expect(reopened.getPiece("LDG-03")).toEqual(before);
+    expect(reopened.approvals.get("LDG-03")).toBeNull();
+
+    const unblock = new DatabaseSync(path);
+    unblock.exec("DROP TRIGGER fail_approvals");
+    unblock.close();
+    expect(reopened.approvals.approve("LDG-03", before.latestRevisionId).revisionId).toBe(before.latestRevisionId);
     reopenedStore.close();
+
+    const finalStore = openStudioStore(path);
+    const finalCtx = createTestStudio({ store: finalStore });
+    expect(finalCtx.studio.session(finalCtx.dorgham).forClient("lodge").approvals.get("LDG-03")?.revisionId).toBe(before.latestRevisionId);
+    finalStore.close();
   });
 });
 

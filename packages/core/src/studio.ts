@@ -61,7 +61,10 @@ export function createStudio(deps: StudioDeps): Studio {
     return {
       def: { id: c.id, label: c.label, brandGuide: c.brandGuide, allowlist: [...c.allowlist] },
       pieces: [...c.pieces.values()].map((p) => ({ ...p, reopenedFields: [...p.reopenedFields] })),
-      revisions: [...c.revisions.values()].map((r) => ({ ...r, fields: { ...r.fields }, insightIds: [...r.insightIds] })),
+      // arabicReviewed is derived from the review list below, so it is not stored with the revision.
+      revisions: [...c.revisions.values()].map(({ id, pieceId, clientId, number, fields, contentHash, insightIds, createdBy, createdAt }) => ({
+        id, pieceId, clientId, number, fields: { ...fields }, contentHash, insightIds: [...insightIds], createdBy, createdAt,
+      })),
       findings: [...c.findings.values()].map((f) => ({ ...f })),
       approvals: own.map((a) => ({ ...a })),
       decisions: decisions.filter((d) => ownIds.has(d.approvalId)).map((d) => ({ ...d, fieldsRequested: [...d.fieldsRequested] })),
@@ -70,7 +73,7 @@ export function createStudio(deps: StudioDeps): Studio {
   };
   const persist = (scope: ClientId | null) => {
     if (!deps.store) return;
-    deps.store.commit({ org: orgData(), clients: scope ? [clientData(scope)] : [] });
+    deps.store.commit({ org: orgData(), clients: scope !== null ? [clientData(scope)] : [] });
   };
   type Snapshot = {
     counter: number; members: [MemberId, MemberState][]; grants: Grant[]; approvals: Approval[]; decisions: ClientDecision[];
@@ -85,7 +88,7 @@ export function createStudio(deps: StudioDeps): Studio {
       approvals: [...approvals], decisions: [...decisions], arabic: [...arabicReviewed],
       proposals: [...proposals].map(([k, v]): [string, ProposalState] => [k, v]),
     };
-    if (scope) {
+    if (scope !== null) {
       const c = clients.get(scope)!;
       snap.client = {
         c,
@@ -519,6 +522,7 @@ export function createStudio(deps: StudioDeps): Studio {
     api.research.decide = sync(api.research.decide);
     api.research.fetchSource = asyncFn(api.research.fetchSource);
     api.content.draftWeek = asyncFn(api.content.draftWeek);
+    api.content.applyComments = asyncFn(api.content.applyComments); // allocates P-* ids, so its counter must commit
     api.content.acceptProposal = sync(api.content.acceptProposal);
     api.arabic.markReviewed = sync(api.arabic.markReviewed);
     api.approvals.approve = sync(api.approvals.approve);

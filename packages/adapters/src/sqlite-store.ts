@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { closeSync, existsSync, openSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { StoreError, type StoredClientData, type StoredOrg, type StudioStore } from "@studio/core";
 
@@ -19,13 +19,37 @@ const DDL = [
   "CREATE TABLE arabic_reviews (client_id TEXT NOT NULL, revision_id TEXT NOT NULL, PRIMARY KEY (client_id, revision_id))",
 ];
 const CLIENT_TABLES = ["pieces", "revisions", "findings", "approvals", "decisions", "arabic_reviews"] as const;
+// Expected v1 layout: table name -> columns in order. Opening refuses any store whose layout differs.
+const V1_COLUMNS: Record<string, string[]> = {
+  meta: ["key", "value"],
+  clients: ["id", "label", "brand_guide", "allowlist"],
+  members: ["id", "kind", "name", "active", "adapter_id", "accountable_member_id"],
+  grants: ["member_id", "capability", "client_id"],
+  pieces: ["client_id", "id", "body"],
+  revisions: ["client_id", "id", "body"],
+  findings: ["client_id", "id", "body"],
+  approvals: ["client_id", "id", "body"],
+  decisions: ["client_id", "id", "body"],
+  arabic_reviews: ["client_id", "revision_id"],
+};
 
 type Row = Record<string, unknown>;
 type Arg = string | number | null;
 
-/** Creates a new store file. Refuses an existing path and never overwrites. */
+/**
+ * Creates a new store file. Refuses an existing path and never overwrites.
+ * The path is claimed with an exclusive create (wx), so two initializers cannot both proceed,
+ * and only the file this call created is ever removed.
+ */
 export function initStudioStore(path: string): void {
-  if (existsSync(path)) throw new StoreError("exists");
+  let fd: number;
+  try {
+    fd = openSync(path, "wx");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") throw new StoreError("exists");
+    throw e;
+  }
+  closeSync(fd);
   const db = new DatabaseSync(path);
   try {
     db.exec("BEGIN IMMEDIATE");
@@ -38,7 +62,7 @@ export function initStudioStore(path: string): void {
   } catch (e) {
     try { db.exec("ROLLBACK"); } catch { /* nothing to roll back */ }
     db.close();
-    rmSync(path, { force: true }); // remove only the partial file this call created
+    rmSync(path, { force: true }); // this call created the file, so it removes only its own partial store
     throw e;
   }
   db.close();
@@ -52,11 +76,18 @@ export function openStudioStore(path: string): StudioStore {
   const q = (sql: string, ...args: Arg[]): Row[] => db.prepare(sql).all(...args) as Row[];
   const run = (sql: string, ...args: Arg[]): void => { db.prepare(sql).run(...args); };
   try {
+    // Version first, so a newer layout is reported as incompatible rather than corrupt.
     const version = q("SELECT value FROM meta WHERE key = 'schema_version'")[0];
     if (!version) throw new StoreError("corrupt");
     if (version.value !== SCHEMA_VERSION) throw new StoreError("incompatible");
+    for (const [table, columns] of Object.entries(V1_COLUMNS)) {
+      const actual = q(`PRAGMA table_info(${table})`).map((r) => String(r.name));
+      if (actual.join(",") !== columns.join(",")) throw new StoreError("corrupt");
+    }
     const seeded = q("SELECT value FROM meta WHERE key = 'seeded'")[0];
-    if (!seeded) throw new StoreError("corrupt");
+    if (!seeded || (seeded.value !== "0" && seeded.value !== "1")) throw new StoreError("corrupt");
+    const counter = q("SELECT value FROM meta WHERE key = 'counter'")[0];
+    if (!counter || !/^\d+$/.test(String(counter.value))) throw new StoreError("corrupt");
     const clientCount = Number((q("SELECT COUNT(*) AS n FROM clients")[0] as Row).n);
     if (seeded.value === "1" && clientCount === 0) throw new StoreError("corrupt");
   } catch (e) {

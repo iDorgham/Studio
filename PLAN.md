@@ -15,3 +15,13 @@
 
 ## P0 scope in one line
 Team core (3 capabilities) -> research brief (fetch or operator citation) -> accepted insights -> provider-driven Lodge week draft -> scoped revisions -> immutable approval -> client decision -> export. Friends isolation check only.
+
+## P0 persistence (approved by Dorgham, 2026-12-05)
+- **Store:** one SQLite file, opened with `node:sqlite` (built into the pinned Node 26.13.1, no install). One writer. Access is client-scoped: every per-client read and write carries the client ID as a bound parameter.
+- **Explicit init only:** `initStudioStore(path)` creates a new file and refuses an existing path. Opening never creates a file.
+- **Refusals leave the file untouched:** a missing store, a file that is not a valid store, or an incompatible schema version is refused with a `StoreError`. Nothing is reset or overwritten.
+- **Persisted:** durable IDs (the counter), members and grants, client definitions, per-client pieces, immutable revisions, piece status and pointers, approvals, client decisions, research findings and their decisions, and Arabic review flags.
+- **Not persisted:** proposals (preview only), the fetch cache, provider state.
+- **Atomic commits:** each mutation commits in one transaction. If the commit fails, the in-memory change is rolled back and nothing is written.
+- **Reproducibility bar:** the same build with the same inputs gives the same `packHash` and `manifest.json` SHA-256 after a restart. This is not a frozen export format; the format is still undefined (TASKS).
+- **Not covered:** a production database, backup and restore, multiple writers, migrations beyond schema v1, and Postgres.

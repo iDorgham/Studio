@@ -1,7 +1,7 @@
 import type {
   Approval, Capability, ClientDecision, ClientId, Comment, Decision, EvidenceState, ExportPack, Fields, FieldName,
   Finding, MemberId, Modules, Piece, PieceStatus, Proposal, ProposalSet, Revision, ScopedStudio, SeedClient,
-  StudioDeps, Studio, TextProvider, TextRequest, SourceSnapshot,
+  StudioDeps, Studio, StudioStore, StoredClientData, StoredOrg, TextProvider, TextRequest, SourceSnapshot,
 } from "./contracts";
 import { ConflictError, CapabilityMissingError, FetchRefusedError, ForbiddenError, NotFoundError, ValidationError } from "./errors";
 import { canonicalJson, hashFields, sha256Hex } from "./hash";
@@ -52,9 +52,110 @@ export function createStudio(deps: StudioDeps): Studio {
   const arabicReviewed = new Set<string>();
   const proposals = new Map<string, ProposalState>();
 
-  // ---- seed ----
-  for (const m of deps.seed.members) members.set(m.id, { id: m.id, kind: "human", name: m.name, active: true });
-  for (const c of deps.seed.clients) loadClient(c);
+  // ---- persistence (active only when deps.store is injected; otherwise every mutation runs in memory as before) ----
+  const orgData = (): StoredOrg => ({ members: [...members.values()].map((m) => ({ ...m })), grants: grants.map((g) => ({ ...g })), counter });
+  const clientData = (id: ClientId): StoredClientData => {
+    const c = clients.get(id)!;
+    const own = approvals.filter((a) => a.clientId === id);
+    const ownIds = new Set(own.map((a) => a.id));
+    return {
+      def: { id: c.id, label: c.label, brandGuide: c.brandGuide, allowlist: [...c.allowlist] },
+      pieces: [...c.pieces.values()].map((p) => ({ ...p, reopenedFields: [...p.reopenedFields] })),
+      revisions: [...c.revisions.values()].map((r) => ({ ...r, fields: { ...r.fields }, insightIds: [...r.insightIds] })),
+      findings: [...c.findings.values()].map((f) => ({ ...f })),
+      approvals: own.map((a) => ({ ...a })),
+      decisions: decisions.filter((d) => ownIds.has(d.approvalId)).map((d) => ({ ...d, fieldsRequested: [...d.fieldsRequested] })),
+      arabicReviewed: [...arabicReviewed].filter((rid) => c.revisions.has(rid)),
+    };
+  };
+  const persist = (scope: ClientId | null) => {
+    if (!deps.store) return;
+    deps.store.commit({ org: orgData(), clients: scope ? [clientData(scope)] : [] });
+  };
+  type Snapshot = {
+    counter: number; members: [MemberId, MemberState][]; grants: Grant[]; approvals: Approval[]; decisions: ClientDecision[];
+    arabic: string[]; proposals: [string, ProposalState][];
+    client?: { c: ClientState; pieces: [string, PieceState][]; revisions: [string, Revision][]; findings: [string, Finding][] };
+  };
+  const snapshot = (scope: ClientId | null): Snapshot => {
+    const snap: Snapshot = {
+      counter,
+      members: [...members].map(([k, v]): [MemberId, MemberState] => [k, { ...v }]),
+      grants: grants.map((g) => ({ ...g })),
+      approvals: [...approvals], decisions: [...decisions], arabic: [...arabicReviewed],
+      proposals: [...proposals].map(([k, v]): [string, ProposalState] => [k, v]),
+    };
+    if (scope) {
+      const c = clients.get(scope)!;
+      snap.client = {
+        c,
+        pieces: [...c.pieces].map(([k, v]): [string, PieceState] => [k, { ...v, reopenedFields: [...v.reopenedFields] }]),
+        revisions: [...c.revisions],
+        findings: [...c.findings].map(([k, v]): [string, Finding] => [k, { ...v }]),
+      };
+    }
+    return snap;
+  };
+  const restore = (s: Snapshot) => {
+    counter = s.counter;
+    members.clear();
+    for (const [k, v] of s.members) members.set(k, { ...v });
+    grants.splice(0, grants.length, ...s.grants.map((g) => ({ ...g })));
+    approvals.splice(0, approvals.length, ...s.approvals);
+    decisions.splice(0, decisions.length, ...s.decisions);
+    arabicReviewed.clear();
+    for (const x of s.arabic) arabicReviewed.add(x);
+    proposals.clear();
+    for (const [k, v] of s.proposals) proposals.set(k, v);
+    if (s.client) {
+      const { c } = s.client;
+      c.pieces.clear();
+      for (const [k, v] of s.client.pieces) c.pieces.set(k, { ...v, reopenedFields: [...v.reopenedFields] });
+      c.revisions.clear();
+      for (const [k, v] of s.client.revisions) c.revisions.set(k, v);
+      c.findings.clear();
+      for (const [k, v] of s.client.findings) c.findings.set(k, { ...v });
+    }
+  };
+  // A failed commit (or a failed mutation) restores the in-memory state from before the call and rethrows.
+  const transact = <T>(scope: ClientId | null, fn: () => T): T => {
+    if (!deps.store) return fn();
+    const snap = snapshot(scope);
+    try { const result = fn(); persist(scope); return result; }
+    catch (e) { restore(snap); throw e; }
+  };
+  const transactAsync = async <T>(scope: ClientId | null, fn: () => Promise<T>): Promise<T> => {
+    if (!deps.store) return fn();
+    const snap = snapshot(scope);
+    try { const result = await fn(); persist(scope); return result; }
+    catch (e) { restore(snap); throw e; }
+  };
+  function hydrate(store: StudioStore) {
+    const org = store.loadOrg();
+    counter = org.counter;
+    for (const m of org.members) members.set(m.id, { ...m });
+    grants.push(...org.grants.map((g) => ({ ...g })));
+    for (const id of store.clientIds()) {
+      const d = store.loadClient(id);
+      const c: ClientState = { id: d.def.id, label: d.def.label, brandGuide: d.def.brandGuide, allowlist: [...d.def.allowlist], pieces: new Map(), revisions: new Map(), findings: new Map() };
+      for (const p of d.pieces) c.pieces.set(p.id, { ...p, reopenedFields: [...p.reopenedFields] });
+      for (const r of d.revisions) c.revisions.set(r.id, freeze({ ...r, fields: freeze({ ...r.fields }), insightIds: freeze([...r.insightIds]) as string[], arabicReviewed: false }));
+      for (const f of d.findings) c.findings.set(f.id, { ...f });
+      for (const a of d.approvals) approvals.push(freeze({ ...a }));
+      for (const x of d.decisions) decisions.push(freeze({ ...x, fieldsRequested: freeze([...x.fieldsRequested]) as FieldName[] }));
+      for (const rid of d.arabicReviewed) arabicReviewed.add(rid);
+      clients.set(c.id, c);
+    }
+  }
+
+  // ---- seed, or load from an injected store that was already seeded ----
+  if (deps.store && deps.store.isSeeded()) {
+    hydrate(deps.store);
+  } else {
+    for (const m of deps.seed.members) members.set(m.id, { id: m.id, kind: "human", name: m.name, active: true });
+    for (const c of deps.seed.clients) loadClient(c);
+    if (deps.store) deps.store.commit({ org: orgData(), clients: [...clients.keys()].map((id) => clientData(id)), seeded: true });
+  }
 
   function loadClient(c: SeedClient) {
     const state: ClientState = { id: c.id, label: c.label, brandGuide: c.brandGuide, allowlist: (c.allowlist ?? []).map((h) => h.toLowerCase()), pieces: new Map(), revisions: new Map(), findings: new Map() };
@@ -193,7 +294,7 @@ export function createStudio(deps: StudioDeps): Studio {
       return provider.generate(req);
     };
 
-    return {
+    const api: ScopedStudio = {
       clientId,
       listPieces(weekStart?: string) {
         return pieces().filter((p) => !weekStart || inWeek(p.date, weekStart)).map(pieceView);
@@ -410,6 +511,19 @@ export function createStudio(deps: StudioDeps): Studio {
         build(weekStart) { return buildPack(c, weekStart); },
       },
     };
+    // Mutations run as transactions when a store is injected. Reads are not wrapped.
+    const sync = <A extends unknown[], R>(fn: (...a: A) => R) => (...a: A): R => transact(clientId, () => fn(...a));
+    const asyncFn = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => (...a: A): Promise<R> => transactAsync(clientId, () => fn(...a));
+    api.saveRevision = sync(api.saveRevision);
+    api.research.addFinding = sync(api.research.addFinding);
+    api.research.decide = sync(api.research.decide);
+    api.research.fetchSource = asyncFn(api.research.fetchSource);
+    api.content.draftWeek = asyncFn(api.content.draftWeek);
+    api.content.acceptProposal = sync(api.content.acceptProposal);
+    api.arabic.markReviewed = sync(api.arabic.markReviewed);
+    api.approvals.approve = sync(api.approvals.approve);
+    api.clientDecisions.record = sync(api.clientDecisions.record);
+    return api;
   }
 
   /** Validates citation fields and stores a finding. `snapshot` is set only by fetchSource, never by callers. */
@@ -446,7 +560,7 @@ export function createStudio(deps: StudioDeps): Studio {
     ].join("\n");
   }
 
-  return {
+  const studio: Studio = {
     session(memberId) {
       member(memberId);
       return {
@@ -500,4 +614,11 @@ export function createStudio(deps: StudioDeps): Studio {
     },
     externalEffects() { return []; },
   };
+  // Organization mutations (members, grants, capability pause and resume) are transactions too.
+  const orgSync = <A extends unknown[], R>(fn: (...a: A) => R) => (...a: A): R => transact(null, () => fn(...a));
+  studio.team.registerAgent = orgSync(studio.team.registerAgent);
+  studio.team.grant = orgSync(studio.team.grant);
+  studio.team.pause = orgSync(studio.team.pause);
+  studio.team.resume = orgSync(studio.team.resume);
+  return studio;
 }

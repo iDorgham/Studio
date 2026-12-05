@@ -63,7 +63,24 @@ export interface SeedFinding extends Omit<Finding, "decision" | "decidedBy" | "d
 /** allowlist is the client's own list of hostnames it may be fetched from. Empty by default: nothing is fetched until a domain is added. */
 export interface SeedClient { id: ClientId; label: string; brandGuide: string; pieces: SeedPiece[]; findings: SeedFinding[]; allowlist?: string[] }
 export interface SeedData { members: SeedMember[]; clients: SeedClient[] }
-export interface StudioDeps { clock: Clock; providers: Record<string, TextProvider>; seed: SeedData; fetcher?: SourceFetcher }
+export interface StoredMember { id: MemberId; kind: "human" | "agent"; name: string; active: boolean; adapterId?: string; accountableMemberId?: MemberId }
+export interface StoredGrant { memberId: MemberId; capability: Capability; clientId: ClientId }
+export interface StoredPiece { id: string; clientId: ClientId; date: string; format: string; status: PieceStatus; latestRevisionId: string; approvedRevisionId: string | null; reopenedFields: FieldName[] }
+export interface StoredClientData {
+  def: { id: ClientId; label: string; brandGuide: string; allowlist: string[] };
+  pieces: StoredPiece[]; revisions: Revision[]; findings: Finding[]; approvals: Approval[]; decisions: ClientDecision[]; arabicReviewed: string[];
+}
+export interface StoredOrg { members: StoredMember[]; grants: StoredGrant[]; counter: number }
+/** Persistence port. Reads and writes are scoped: loadClient and commit work on one client's rows at a time. commit is atomic. */
+export interface StudioStore {
+  isSeeded(): boolean;
+  clientIds(): ClientId[];
+  loadOrg(): StoredOrg;
+  loadClient(clientId: ClientId): StoredClientData;
+  commit(change: { org: StoredOrg; clients: StoredClientData[]; seeded?: boolean }): void;
+  close(): void;
+}
+export interface StudioDeps { clock: Clock; providers: Record<string, TextProvider>; seed: SeedData; fetcher?: SourceFetcher; store?: StudioStore }
 
 export interface ScopedStudio {
   readonly clientId: ClientId;

@@ -511,6 +511,11 @@ export function createStudio(deps: StudioDeps): Studio {
           requireHuman(actor);
           const approval = approvals.find((a) => a.id === input.approvalId && a.clientId === clientId);
           if (!approval) throw new NotFoundError();
+          // Revision integrity: a decision applies only to the piece's current revision. A superseded approval stays on its old
+          // revision, so the decision is refused before anything is recorded or any piece state changes.
+          if (approval.revisionId !== scopePiece(c, approval.pieceId).latestRevisionId) {
+            throw new ConflictError("This approval is for an earlier revision; a decision can only be recorded on the current revision");
+          }
           if (!CHANNELS.includes(input.channel)) throw new ValidationError(["channel"]);
           if (!OUTCOMES.includes(input.outcome)) throw new ValidationError(["outcome"]);
           const requested = (input.fieldsRequested ?? FIELDS) as FieldName[];

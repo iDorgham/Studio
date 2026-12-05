@@ -296,6 +296,9 @@ try {
   check("approve becomes enabled after the owner's review", await ev(`${byText(lodgeCard, "Approve this revision")}.disabled === false`));
   await focusAndActivate(byText(lodgeCard, "Approve this revision"), enter);
   await sleep(700); check("owner approves the reviewed revision", (await msgText()).includes("Approved LDG-03"));
+  // The approval status names the exact revision that was approved (pilot/a9/page.ts: "Approved <piece> at revision <id>.").
+  const approvedRevision = ((await msgText()).match(/Approved LDG-03 at revision (REV-\d+)/) || [])[1] ?? null;
+  check("the approval message names one approved revision id", approvedRevision !== null, approvedRevision);
 
   await ev(`(() => { const d = document.querySelector('#decisions article.card'); d.querySelector('select').focus(); d.querySelector('textarea').value = 'Synthetic client OK'; return true; })()`);
   await focusAndActivate(`[...document.querySelector('#decisions article.card').querySelectorAll('button')].find(b => b.textContent.includes('Record WhatsApp'))`, enter);
@@ -304,15 +307,30 @@ try {
   await focusAndActivate(`document.getElementById('export')`, enter);
   await waitFor(`document.querySelector('#export-out code')`);
   FINAL.pack1 = await ev(`document.querySelector('#export-out code').textContent`);
-  const exportLines = await ev(`document.querySelectorAll('#export-out li').length`);
-  const exportText = await ev(`[...document.querySelectorAll('#export-out li')].map(l => l.textContent).join(' | ')`);
-  check("export contains only the approved current revision", exportLines === 1 && exportText.includes("LDG-03 · revision REV-"), { exportLines, exportText });
+  // Export list format (pilot/a9/page.ts): an exported revision reads "PIECE · revision REV-n · status · client decision …";
+  // a skipped piece reads "PIECE skipped (reason)". Only the first form is an exported item.
+  const exportItems = await ev(`[...document.querySelectorAll('#export-out li')].map(l => l.textContent)`);
+  const EXPORTED_ITEM = /^(LDG-\d+) · revision (REV-\d+) · (\S+) · client decision /;
+  const SKIPPED_ITEM = /^(LDG-\d+) skipped \(([a-z_]+)\)$/;
+  const exported = exportItems.map((t) => t.match(EXPORTED_ITEM)).filter(Boolean);
+  const skipped = exportItems.map((t) => t.match(SKIPPED_ITEM)).filter(Boolean);
+  const unparsed = exportItems.filter((t) => !EXPORTED_ITEM.test(t) && !SKIPPED_ITEM.test(t));
+  check("export lists exactly one exported item, the approved Arabic revision", exported.length === 1 && exported[0][1] === "LDG-03" && exported[0][2] === approvedRevision && exported[0][3] === "approved" && unparsed.length === 0,
+    { exportedItems: exported.map((m) => m[0]), approvedRevision, unparsed });
+  check("skipped pieces are listed separately and are not exports", skipped.map((m) => m[1]).join(",") === "LDG-02,LDG-04" && skipped.every((m) => m[2] === "blocked"),
+    { skippedItems: skipped.map((m) => m[0]) });
   const desk = await exportKeyboard("owner-desktop-1440", join(OUT, "downloads", "owner-desktop-1440"), "lodge");
   FINAL.desktopSha = desk.sha;
   check("desktop has no horizontal overflow", !(await ev(`document.documentElement.scrollWidth > document.documentElement.clientWidth`)));
   const dirs = await ev(`(() => { const a = document.getElementById('ar-LDG-03'); const e = document.getElementById('en-LDG-03'); return { ar: [a.dir, a.lang, getComputedStyle(a).direction], en: [e.dir, e.lang, getComputedStyle(e).direction] }; })()`);
   check("Arabic caption is rtl/ar and English is ltr/en at desktop", JSON.stringify(dirs.ar) === '["rtl","ar","rtl"]' && JSON.stringify(dirs.en) === '["ltr","en","ltr"]', dirs);
   await shot("owner-desktop-1440.png");
+  // Normal client switch with the existing client control: Lodge -> Friends Bar. The visible week must become Friends.
+  check("before the switch the owner view is on Lodge", (await ev(`document.getElementById('client').value`)) === "lodge");
+  await ev(`(() => { const s = document.getElementById('client'); s.value = 'friends'; s.dispatchEvent(new Event('change')); return true; })()`);
+  await waitFor(`document.getElementById('msg').textContent.includes('Loaded Friends Bar')`);
+  const switched = await ev(`({ msg: document.getElementById('msg').textContent, cardCount: document.querySelectorAll('#pieces article.card').length, lodgeItemVisible: /LDG-|Lodge/.test(document.getElementById('pieces').textContent), exportCleared: document.getElementById('export-out').textContent === '' })`);
+  check("after the switch the visible week is Friends Bar, with no Lodge item and the export cleared", switched.msg.includes("Loaded Friends Bar") && switched.cardCount > 0 && !switched.lodgeItemVisible && switched.exportCleared, switched);
   await stopPilot(owner);
 
   // ================= restart: a different process, handset 390 =================

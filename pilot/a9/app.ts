@@ -272,6 +272,12 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
       const s = scoped(clientParam(textField(b, "client", 32)));
       const fields: Partial<Fields> = {};
       if (b.caption_en !== undefined) fields.caption_en = textField(b, "caption_en", 1000);
+      // Fields.title is a string with no product length rule in core, so only the type is checked here.
+      if (b.title !== undefined) {
+        if (typeof b.title !== "string") throw new ValidationError(["title"], "title must be text");
+        fields.title = b.title;
+      }
+      if (b.caption_en !== undefined) fields.caption_en = textField(b, "caption_en", 1000);
       if (b.caption_ar !== undefined) fields.caption_ar = textField(b, "caption_ar", 1000);
       const rev = s.saveRevision(textField(b, "pieceId", 32), { baseRevisionId: textField(b, "baseRevisionId", 64), fields });
       return { id: rev.id, number: rev.number, arabicReviewed: rev.arabicReviewed, fields: rev.fields };

@@ -243,6 +243,44 @@ describe("A9 pilot: Friends scope is enforced on the server, with no Lodge data 
     expect(child.indexSha).toBe(shared.exportIndexSha);
     expect(child.revisionIds).toEqual([shared.reviewedRevisionId]);
     expect(child.decisionId).toBe(shared.decisionId);
+    expect(child.pieceStatuses).toEqual([["LDG-02", "blocked"], ["LDG-03", "approved"], ["LDG-04", "blocked"]]);
+  });
+});
+
+describe("A9 pilot: a revision save keeps the validated title", () => {
+  const titleDir = mkdtempSync(join(tmpdir(), "studio-a9-title-"));
+  const titleDb = join(titleDir, "pilot.db");
+  let server: PilotServer;
+
+  beforeAll(async () => {
+    initPilotStore(titleDb, repoRoot);
+    server = await startPilot({ dbPath: titleDb, repoRoot, persona: "owner", port: 0 });
+  });
+  afterAll(async () => {
+    await server?.close().catch(() => undefined);
+    rmSync(titleDir, { recursive: true, force: true });
+  });
+
+  it("the saved title is returned with the new revision, and the week then points at that revision", async () => {
+    const before = await call(server.url, "GET", `/api/week?client=lodge&week=${WEEK}`);
+    const piece = before.json.pieces.find((p: any) => p.id === "LDG-03");
+    const saved = await call(server.url, "POST", "/api/revision/save", {
+      client: "lodge", pieceId: "LDG-03", baseRevisionId: piece.revision.id,
+      title: "Synthetic title check", caption_en: "Synthetic caption for the title check.",
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.json.fields.title).toBe("Synthetic title check");
+    const after = await call(server.url, "GET", `/api/week?client=lodge&week=${WEEK}`);
+    expect(after.json.pieces.find((p: any) => p.id === "LDG-03").revision.id).toBe(saved.json.id);
+  });
+
+  it("a title that is not text is refused and the revision does not change", async () => {
+    const before = await call(server.url, "GET", `/api/week?client=lodge&week=${WEEK}`);
+    const piece = before.json.pieces.find((p: any) => p.id === "LDG-03");
+    const notText = await call(server.url, "POST", "/api/revision/save", { client: "lodge", pieceId: "LDG-03", baseRevisionId: piece.revision.id, title: 42 });
+    expect(notText.status).toBe(422);
+    const after = await call(server.url, "GET", `/api/week?client=lodge&week=${WEEK}`);
+    expect(after.json.pieces.find((p: any) => p.id === "LDG-03").revision.id).toBe(piece.revision.id);
   });
 });
 

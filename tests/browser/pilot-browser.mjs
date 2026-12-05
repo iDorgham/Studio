@@ -4,7 +4,7 @@
 // separate loopback-only processes on ephemeral ports, and drives the installed Chrome over loopback DevTools.
 // It checks the owner workflow (review before approval, decision, export), a restart in a different process with the same
 // export hash, the Friends human's own scope, keyboard Tab order and focus visibility, and RTL/LTR direction, at desktop
-// 1440x900 and handset 390x844. It does NOT download anything, call any provider or external host, or touch real data.
+// 1440x900 and handset 390x844. It does NOT download anything, call any provider, or touch real data. Chrome's own network use is not sandboxed; see tests/browser/README.md.
 //
 // Usage (from the repo root):
 //   pnpm pilot:browser                    # run; output goes to a new folder under the OS temp directory
@@ -13,7 +13,7 @@
 // Environment: STUDIO_CHROME = path to chrome.exe (default: the standard Windows Chrome install path).
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdirSync, writeFileSync, existsSync, statSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, statSync, readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -36,6 +36,8 @@ const HANDSET = { width: 390, height: 844 };
 
 const report = { startedAt: new Date().toISOString(), repo: REPO, out: OUT, selftest: SELFTEST, checks: [], keyboard: {}, pids: [], screenshots: [] };
 const children = [];
+// Windows does not stop child processes when this script exits, including on an uncaught error before the try block, so exit does.
+process.on("exit", () => { for (const c of children) { try { c.kill(); } catch {} } });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function check(name, ok, detail) {
   report.checks.push({ name, ok: !!ok, detail: detail === undefined ? undefined : detail });
@@ -55,8 +57,8 @@ if (!existsSync(CHROME)) {
   console.error(`Chrome not found at ${CHROME}. Set STUDIO_CHROME to an installed Chrome.exe. Nothing is downloaded by this check.`);
   process.exit(2);
 }
+if (existsSync(OUT) && readdirSync(OUT).length > 0) { console.error(`refusing to reuse ${OUT}: the folder is not empty`); process.exit(2); }
 mkdirSync(OUT, { recursive: true });
-if (existsSync(join(OUT, "pilot.db"))) { console.error(`refusing to reuse ${OUT}: pilot.db already exists`); process.exit(2); }
 
 // ---- 1. build the repo into the scratch folder (typecheck-clean TypeScript emit; no network) ----
 {
@@ -302,7 +304,9 @@ try {
   await focusAndActivate(`document.getElementById('export')`, enter);
   await waitFor(`document.querySelector('#export-out code')`);
   FINAL.pack1 = await ev(`document.querySelector('#export-out code').textContent`);
-  check("export contains only the approved current revision", (await ev(`[...document.querySelectorAll('#export-out li')].map(l => l.textContent).join(' | ')`)).includes("LDG-03 · revision REV-"));
+  const exportLines = await ev(`document.querySelectorAll('#export-out li').length`);
+  const exportText = await ev(`[...document.querySelectorAll('#export-out li')].map(l => l.textContent).join(' | ')`);
+  check("export contains only the approved current revision", exportLines === 1 && exportText.includes("LDG-03 · revision REV-"), { exportLines, exportText });
   const desk = await exportKeyboard("owner-desktop-1440", join(OUT, "downloads", "owner-desktop-1440"), "lodge");
   FINAL.desktopSha = desk.sha;
   check("desktop has no horizontal overflow", !(await ev(`document.documentElement.scrollWidth > document.documentElement.clientWidth`)));
@@ -362,7 +366,7 @@ try {
   try { ws.close(); } catch {}
   for (const c of children) { try { c.kill(); } catch {} }
   await sleep(500);
-  report.leftRunning = children.filter((c) => c.exitCode === null && !c.killed).map((c) => c.pid);
+  report.leftRunning = children.filter((c) => alive(c.pid)).map((c) => c.pid);
   report.finishedAt = new Date().toISOString();
   writeFileSync(join(OUT, "report.json"), JSON.stringify(report, null, 2));
   console.log(`report: ${join(OUT, "report.json")}`);

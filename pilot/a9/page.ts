@@ -85,6 +85,7 @@ code { overflow-wrap: anywhere; }
   var WEEK = "2027-01-04";
   var session = null;
   var current = null;
+  var loadSeq = 0;
 
   function $(id) { return document.getElementById(id); }
 
@@ -145,8 +146,12 @@ code { overflow-wrap: anywhere; }
   }
 
   // Reloads the view from the server. The after callback runs last, so an action's own status message is not overwritten.
+  // Only the newest load may update the page: a reply that arrives after another client was picked is dropped.
   function load(after) {
+    var seq = ++loadSeq;
+    var callback = typeof after === "function" ? after : null;
     api("GET", "/api/week?client=" + encodeURIComponent(clientId()) + "&week=" + WEEK).then(function (r) {
+      if (seq !== loadSeq) return;
       if (!r.ok) { msg(errorText(r), false); return; }
       current = r.body;
       renderFindings();
@@ -154,8 +159,8 @@ code { overflow-wrap: anywhere; }
       renderDecisions();
       $("export-out").textContent = "";
       msg("Loaded " + current.client.label + ", week " + WEEK + ".", true);
-      if (after) after();
-    }).catch(function () { msg("Cannot reach the local pilot server.", false); });
+      if (callback) callback();
+    }).catch(function () { if (seq === loadSeq) msg("Cannot reach the local pilot server.", false); });
   }
 
   // Runs a write, then reloads so the page shows the server state (including after a rejected write).
@@ -337,7 +342,7 @@ code { overflow-wrap: anywhere; }
   }
 
   $("load").addEventListener("click", load);
-  $("client").addEventListener("change", load);
+  $("client").addEventListener("change", function () { load(); });
   $("draft").addEventListener("click", function () {
     act("POST", "/api/draft", { client: clientId(), week: WEEK },
       function (b) { return "Drafted " + b.created.length + " piece(s) with the fake provider (synthetic text)."; });

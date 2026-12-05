@@ -22,6 +22,15 @@ export function parseCli(argv: readonly string[], cwd: string): CliPlan {
     return i >= 0 ? argv[i + 1] : undefined;
   };
   const refuse = (reason: string): CliPlan => ({ kind: "usage", message: `${reason}\n${USAGE}` });
+  // A value flag with no value, or one followed by another option, is refused. Otherwise a trailing "--port" would become 0.
+  const VALUE_FLAGS = ["--db", "--repo-root", "--persona", "--port"];
+  const missingValue = VALUE_FLAGS.find((name) => {
+    const i = argv.indexOf(name);
+    if (i < 0) return false;
+    const next = argv[i + 1];
+    return next === undefined || next.startsWith("--");
+  });
+  if (missingValue !== undefined) return refuse(`${missingValue} needs a value`);
 
   const command = argv[0];
   const dbArg = flag("--db");

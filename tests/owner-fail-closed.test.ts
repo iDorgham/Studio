@@ -83,9 +83,12 @@ describe("a store without an owner marker fails closed for owner authority", () 
   });
 
   it("the adapter exposes no runtime API that restores owner authority", () => {
-    const names = Object.keys(adapters);
-    expect(names.some((n) => /attribut|legacy|recover|restore/i.test(n))).toBe(false);
-    expect(names).toEqual(expect.arrayContaining(["initStudioStore", "openStudioStore"]));
+    // Exact runtime export list, compared sorted (the export order is not part of the contract). A new export must be added here on purpose.
+    expect(Object.keys(adapters).sort()).toEqual([
+      "ROBOTS_PRODUCT_TOKEN", "USER_AGENT", "buildClaudeInvocation", "buildFetcher", "buildProviders", "createClaudeProvider",
+      "createNodeTransport", "createPublicFetcher", "initStudioStore", "nodeSpawn", "openStudioStore", "parseClaudeJson",
+      "runClaude", "validateClaudeConfig", "validateProposal",
+    ]);
   });
 });
 

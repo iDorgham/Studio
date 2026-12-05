@@ -23,6 +23,17 @@ describe("A9 pilot CLI: serve always requires an explicit supported role", () =>
     expect(parse("serve", "--db", "pilot.db", "--persona").kind).toBe("usage");
   });
 
+  it("a trailing --port with no value is refused, not treated as port 0", () => {
+    expect(parse("serve", "--db", "pilot.db", "--persona", "owner", "--port").kind).toBe("usage");
+  });
+
+  it("a value flag whose value is missing or is another option is refused before any other check", () => {
+    expect(parse("serve", "--db", "--persona", "owner").kind).toBe("usage");
+    expect(parse("serve", "--db", "pilot.db", "--persona", "owner", "--port", "--persona").kind).toBe("usage");
+    expect(parse("init", "--db", "pilot.db", "--repo-root", "--persona", "friends").kind).toBe("usage");
+    expect(parse("init", "--db", "--repo-root", "repo").kind).toBe("usage");
+  });
+
   it.each(["admin", "Owner", "FRIENDS", "", "owner friends", "--port"])("an unknown or malformed role (%j) is refused", (role) => {
     expect(parse("serve", "--db", "pilot.db", "--persona", role).kind).toBe("usage");
   });

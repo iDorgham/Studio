@@ -8,6 +8,6 @@
 - [ ] Approve the two P0 exceptions: configurable text provider, allowlisted public fetch (limits in docs/specs).
 - [ ] Record the spreadsheet baseline for one real week.
 - [ ] Define "week" (Mon-Sun, Africa/Cairo), "ready for review", and the export pack format.
-- [x] Write the failing P0 tests (A1, A3, A9, A12, A27, A31-A36). Done in 62b603f; A9 is covered only by the e2e skeleton `e2e/p0-walkthrough.spec.ts` (test.fixme until the web app exists), so A9's live test is still open.
+- [ ] Write the failing P0 tests (A1, A3, A9, A12, A27, A31-A36). Done in 62b603f; A9's live test remains open because `e2e/p0-walkthrough.spec.ts` contains only `test.fixme` placeholders until the web app exists.
 - [ ] Mark the addendum superseded by v1.1; resolve audit items 11-15 (see prd-audit).
 - [ ] `git init` and first commit (needs approval; local only).

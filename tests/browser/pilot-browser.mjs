@@ -107,35 +107,18 @@ async function stopPilot(p) {
 }
 
 // ---- 3. Chrome over loopback DevTools, scratch profile ----
-const chromePort = await freePort();
-const chrome = spawn(CHROME, [
-  "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
-  "--disable-sync", "--disable-extensions", "--mute-audio", `--user-data-dir=${PROFILE}`,
-  "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${chromePort}`, "about:blank",
-], { windowsHide: true, stdio: "ignore" });
-children.push(chrome);
-report.pids.push({ role: "chrome", pid: chrome.pid });
-let version;
-for (let i = 0; i < 80 && !version; i++) {
-  try { version = await (await fetch(`http://127.0.0.1:${chromePort}/json/version`)).json(); } catch { await sleep(250); }
-}
-check("installed Chrome answers on loopback DevTools", !!version, version?.Browser);
-report.browser = version?.Browser;
-const target = await (await fetch(`http://127.0.0.1:${chromePort}/json/new?about:blank`, { method: "PUT" })).json();
-const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+// Chrome is started inside the guarded try block below, so a startup failure still reaches the finally block and writes report.json.
+// Only the children this script spawned are stopped; nothing is killed by name.
+let chrome = null;
+let ws = null;
 let seq = 0;
 const pending = new Map();
 const events = []; // CDP notifications (no id): used to prove the download sent no request to the server
-ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } else if (!m.id) events.push(m); };
 const cdp = (method, params = {}) => new Promise((res, rej) => {
   const id = ++seq;
   pending.set(id, (m) => (m.error ? rej(new Error(method + ": " + m.error.message)) : res(m.result)));
   ws.send(JSON.stringify({ id, method, params }));
 });
-await cdp("Page.enable");
-await cdp("Runtime.enable");
-await cdp("Network.enable");
 const ev = async (expr) => {
   const r = await cdp("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
   if (r.exceptionDetails) throw new Error("page script error: " + (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text));
@@ -266,6 +249,30 @@ async function tabCoverage(label) {
 
 const FINAL = { pack1: null, pack2: null };
 try {
+  // ---- Chrome startup: inside the guarded block, so every failure below is recorded in report.json ----
+  const chromePort = await freePort();
+  chrome = spawn(CHROME, [
+    "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
+    "--disable-sync", "--disable-extensions", "--mute-audio", `--user-data-dir=${PROFILE}`,
+    "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${chromePort}`, "about:blank",
+  ], { windowsHide: true, stdio: "ignore" });
+  chrome.on("error", () => {}); // a spawn failure surfaces as the failed version check below, not as an uncaught error
+  children.push(chrome);
+  report.pids.push({ role: "chrome", pid: chrome.pid });
+  let version;
+  for (let i = 0; i < 80 && !version; i++) {
+    try { version = await (await fetch(`http://127.0.0.1:${chromePort}/json/version`)).json(); } catch { await sleep(250); }
+  }
+  check("installed Chrome answers on loopback DevTools", !!version, version?.Browser);
+  report.browser = version?.Browser;
+  const target = await (await fetch(`http://127.0.0.1:${chromePort}/json/new?about:blank`, { method: "PUT" })).json();
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  ws.onmessage = (frame) => { const m = JSON.parse(frame.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } else if (!m.id) events.push(m); };
+  await cdp("Page.enable");
+  await cdp("Runtime.enable");
+  await cdp("Network.enable");
+
   // ================= owner, desktop 1440 =================
   let owner = await startPilot("owner");
   await viewport(owner.url + "/", DESKTOP);
@@ -381,7 +388,7 @@ try {
   report.error = String(err && err.message || err);
   console.error("RESULT: FAILED -", report.error);
 } finally {
-  try { ws.close(); } catch {}
+  try { if (ws) ws.close(); } catch {}
   for (const c of children) { try { c.kill(); } catch {} }
   await sleep(500);
   report.leftRunning = children.filter((c) => alive(c.pid)).map((c) => c.pid);

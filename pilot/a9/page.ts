@@ -86,6 +86,7 @@ code { overflow-wrap: anywhere; }
   var session = null;
   var current = null;
   var loadSeq = 0;
+  var loadedClient = null; // the client whose view is on screen; set only by a successful load
 
   function $(id) { return document.getElementById(id); }
 
@@ -131,6 +132,19 @@ code { overflow-wrap: anywhere; }
 
   function clientId() { return $("client").value; }
 
+  // Actions are offered only for the client on screen. A pending or failed switch keeps them disabled until a load succeeds.
+  function clientReady() { return current !== null && loadedClient !== null && loadedClient === clientId(); }
+  function syncGate() {
+    var ok = clientReady();
+    var writable = !!(session && session.writable);
+    $("draft").disabled = !(ok && writable);
+    $("export").disabled = !ok;
+    if (ok) return;
+    ["findings", "pieces", "decisions"].forEach(function (id) {
+      $(id).querySelectorAll("button, textarea, select, input").forEach(function (c) { c.disabled = true; });
+    });
+  }
+
   function init() {
     api("GET", "/api/session").then(function (r) {
       if (!r.ok) { msg(errorText(r), false); return; }
@@ -139,7 +153,7 @@ code { overflow-wrap: anywhere; }
       var sel = $("client");
       sel.textContent = "";
       session.clients.forEach(function (c) { sel.appendChild(node("option", { value: c.id, text: c.label })); });
-      $("draft").disabled = !session.writable;
+      syncGate();
       if (session.clients.length === 0) { msg("No client is visible to this persona.", false); return; }
       load();
     }).catch(function () { msg("Cannot reach the local pilot server.", false); });
@@ -150,13 +164,16 @@ code { overflow-wrap: anywhere; }
   function load(after) {
     var seq = ++loadSeq;
     var callback = typeof after === "function" ? after : null;
-    api("GET", "/api/week?client=" + encodeURIComponent(clientId()) + "&week=" + WEEK).then(function (r) {
+    var requested = clientId();
+    api("GET", "/api/week?client=" + encodeURIComponent(requested) + "&week=" + WEEK).then(function (r) {
       if (seq !== loadSeq) return;
-      if (!r.ok) { msg(errorText(r), false); return; }
+      if (!r.ok) { msg(errorText(r), false); syncGate(); return; }
       current = r.body;
+      loadedClient = requested;
       renderFindings();
       renderPieces();
       renderDecisions();
+      syncGate();
       $("export-out").textContent = "";
       msg("Loaded " + current.client.label + ", week " + WEEK + ".", true);
       if (callback) callback();
@@ -165,6 +182,7 @@ code { overflow-wrap: anywhere; }
 
   // Runs a write, then reloads so the page shows the server state (including after a rejected write).
   function act(method, path, body, okText) {
+    if (!clientReady()) { msg("Load the selected client before acting on it.", false); return; }
     api(method, path, body).then(function (r) {
       var text = r.ok ? okText(r.body) : errorText(r);
       load(function () { msg(text, r.ok); });
@@ -342,12 +360,17 @@ code { overflow-wrap: anywhere; }
   }
 
   $("load").addEventListener("click", load);
-  $("client").addEventListener("change", function () { load(); });
+  $("client").addEventListener("change", function () {
+    syncGate();
+    msg("Loading the selected client...", true);
+    load();
+  });
   $("draft").addEventListener("click", function () {
     act("POST", "/api/draft", { client: clientId(), week: WEEK },
       function (b) { return "Drafted " + b.created.length + " piece(s) with the fake provider (synthetic text)."; });
   });
   $("export").addEventListener("click", function () {
+    if (!clientReady()) { msg("Load the selected client before exporting it.", false); return; }
     api("GET", "/api/export?client=" + encodeURIComponent(clientId()) + "&week=" + WEEK).then(function (r) {
       if (!r.ok) { msg(errorText(r), false); return; }
       renderExport(r.body);

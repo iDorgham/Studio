@@ -101,6 +101,7 @@ describe("Lodge (synthetic) state survives a fresh process, and Friends stays se
     ctx.fakeText.nextOutput({ proposals: [{ pieceId: "LDG-03", fields: { caption_en: REVIEW_EN } }] });
     const set = await lodge.content.applyComments([{ pieceId: "LDG-03", field: "caption_en", instruction: "warmer" }]);
     const reviewed = lodge.content.acceptProposal(set.proposals[0]!.id);
+    lodge.arabic.markReviewed(reviewed.id); // Arabic text present: human review of this exact revision first (A32)
     const approval = lodge.approvals.approve("LDG-03", reviewed.id);
     const decision = lodge.clientDecisions.record({ approvalId: approval.id, channel: "whatsapp", outcome: "approved", note: "Synthetic client OK", evidence: "synthetic-ref-001" });
     const pack = lodge.exports.build(WEEK);
@@ -152,6 +153,8 @@ describe("a failed commit rolls back inside SQLite and writes nothing", () => {
     const lodge = ctx.studio.session(ctx.dorgham).forClient("lodge");
     const before = lodge.getPiece("LDG-03");
 
+    // Review first (a committed, persisted human review), so the approval reaches the SQLite insert and the injected failure.
+    lodge.arabic.markReviewed(before.latestRevisionId);
     // Make the real commit fail in SQLite, after its DELETEs and earlier INSERTs have run in the transaction.
     const sabotage = new DatabaseSync(path);
     sabotage.exec("CREATE TRIGGER fail_approvals BEFORE INSERT ON approvals BEGIN SELECT RAISE(ABORT, 'injected storage failure'); END");

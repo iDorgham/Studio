@@ -6,7 +6,7 @@
 - Clients approve by WhatsApp, email or call; record it in-app.
 - Language: **English primary, Egyptian Arabic secondary** (cultural nuance matters; Arabic needs human review). Supersedes the "Egyptian first" reading in the v1.2 draft.
 - AI provider is configured in Settings, never hardcoded (docs/specs/provider-settings-and-fetch.md).
-- Repo is local, in this folder. Nothing is pushed.
+- The synthetic P0 pilot is under review in Draft PR #15 in the private `iDorgham/Studio` repository. Review the full pilot, not just the write-protection fix. This draft is not approval to merge or deploy.
 
 ## Steps
 1. **Workspace and fixtures** (done): README, AGENTS, PLAN, TASKS, specs, synthetic fixtures.

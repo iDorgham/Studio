@@ -43,6 +43,7 @@ describe("P0 acceptance: The Lodge (synthetic) draft to export, with Friends Bar
 
     // 3. Approval is tied to the exact revision. The superseded draft is refused; the reviewed revision is approved.
     expect(() => lodge.approvals.approve("LDG-03", draft.id)).toThrow(ConflictError);
+    lodge.arabic.markReviewed(reviewed.id); // the revision carries Arabic text, so a human reviews it first (A32)
     const approval = lodge.approvals.approve("LDG-03", reviewed.id);
     expect(approval.revisionId).toBe(reviewed.id);
     expect(approval.contentHash).toBe(reviewed.contentHash);

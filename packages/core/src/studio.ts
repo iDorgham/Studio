@@ -45,6 +45,7 @@ export function createStudio(deps: StudioDeps): Studio {
   const today = () => now().slice(0, 10);
 
   const members = new Map<MemberId, MemberState>();
+  const owners = new Set<MemberId>(); // the explicit owner role; only humans can hold it
   const clients = new Map<ClientId, ClientState>();
   const grants: Grant[] = [];
   const approvals: Approval[] = [];
@@ -53,7 +54,7 @@ export function createStudio(deps: StudioDeps): Studio {
   const proposals = new Map<string, ProposalState>();
 
   // ---- persistence (active only when deps.store is injected; otherwise every mutation runs in memory as before) ----
-  const orgData = (): StoredOrg => ({ members: [...members.values()].map((m) => ({ ...m })), grants: grants.map((g) => ({ ...g })), counter });
+  const orgData = (): StoredOrg => ({ members: [...members.values()].map((m) => ({ ...m })), grants: grants.map((g) => ({ ...g })), counter, owners: [...owners] });
   const clientData = (id: ClientId): StoredClientData => {
     const c = clients.get(id)!;
     const own = approvals.filter((a) => a.clientId === id);
@@ -76,7 +77,7 @@ export function createStudio(deps: StudioDeps): Studio {
     deps.store.commit({ org: orgData(), clients: scope !== null ? [clientData(scope)] : [] });
   };
   type Snapshot = {
-    counter: number; members: [MemberId, MemberState][]; grants: Grant[]; approvals: Approval[]; decisions: ClientDecision[];
+    counter: number; members: [MemberId, MemberState][]; owners: MemberId[]; grants: Grant[]; approvals: Approval[]; decisions: ClientDecision[];
     arabic: string[]; proposals: [string, ProposalState][];
     client?: { c: ClientState; pieces: [string, PieceState][]; revisions: [string, Revision][]; findings: [string, Finding][] };
   };
@@ -84,6 +85,7 @@ export function createStudio(deps: StudioDeps): Studio {
     const snap: Snapshot = {
       counter,
       members: [...members].map(([k, v]): [MemberId, MemberState] => [k, { ...v }]),
+      owners: [...owners],
       grants: grants.map((g) => ({ ...g })),
       approvals: [...approvals], decisions: [...decisions], arabic: [...arabicReviewed],
       proposals: [...proposals].map(([k, v]): [string, ProposalState] => [k, v]),
@@ -103,6 +105,8 @@ export function createStudio(deps: StudioDeps): Studio {
     counter = s.counter;
     members.clear();
     for (const [k, v] of s.members) members.set(k, { ...v });
+    owners.clear();
+    for (const id of s.owners) owners.add(id);
     grants.splice(0, grants.length, ...s.grants.map((g) => ({ ...g })));
     approvals.splice(0, approvals.length, ...s.approvals);
     decisions.splice(0, decisions.length, ...s.decisions);
@@ -137,6 +141,7 @@ export function createStudio(deps: StudioDeps): Studio {
     const org = store.loadOrg();
     counter = org.counter;
     for (const m of org.members) members.set(m.id, { ...m });
+    for (const id of org.owners ?? []) owners.add(id);
     grants.push(...org.grants.map((g) => ({ ...g })));
     for (const id of store.clientIds()) {
       const d = store.loadClient(id);
@@ -155,7 +160,14 @@ export function createStudio(deps: StudioDeps): Studio {
   if (deps.store && deps.store.isSeeded()) {
     hydrate(deps.store);
   } else {
-    for (const m of deps.seed.members) members.set(m.id, { id: m.id, kind: "human", name: m.name, active: true });
+    // P0 has exactly one owner: the Arabic reviewer is that owner. A fresh seed with zero owners would leave every client
+    // without owner access and with no runtime recovery, so it is refused as well as a second owner.
+    const seedOwners = deps.seed.members.filter((m) => m.role === "owner");
+    if (seedOwners.length !== 1) throw new ValidationError(seedOwners.map((m) => m.id), "P0 requires exactly one owner");
+    for (const m of deps.seed.members) {
+      members.set(m.id, { id: m.id, kind: "human", name: m.name, active: true });
+      if (m.role === "owner") owners.add(m.id);
+    }
     for (const c of deps.seed.clients) loadClient(c);
     if (deps.store) deps.store.commit({ org: orgData(), clients: [...clients.keys()].map((id) => clientData(id)), seeded: true });
   }
@@ -186,8 +198,10 @@ export function createStudio(deps: StudioDeps): Studio {
     return m;
   };
   const isHuman = (id: MemberId) => member(id).kind === "human";
+  // Only the explicit owner has implicit access. Every other member, human or agent, is in a client only through a grant there.
+  const isOwner = (id: MemberId) => members.has(id) && owners.has(id) && isHuman(id);
   const isMember = (id: MemberId, clientId: ClientId) =>
-    members.has(id) && clients.has(clientId) && (isHuman(id) || grants.some((g) => g.memberId === id && g.clientId === clientId));
+    members.has(id) && clients.has(clientId) && (isOwner(id) || grants.some((g) => g.memberId === id && g.clientId === clientId));
   function scopeClient(actor: MemberId, clientId: ClientId): ClientState {
     if (!members.has(actor) || !isMember(actor, clientId)) throw new NotFoundError();
     return clients.get(clientId)!;
@@ -203,8 +217,9 @@ export function createStudio(deps: StudioDeps): Studio {
     return r;
   };
   const requireHuman = (actor: MemberId) => { if (!isHuman(actor)) throw new ForbiddenError("Only a human can do this"); };
+  const requireOwner = (actor: MemberId) => { if (!isOwner(actor)) throw new ForbiddenError("Only the owner can administer the organization"); };
   const actorHas = (actor: MemberId, clientId: ClientId, cap: Capability) =>
-    isHuman(actor) || grants.some((g) => g.memberId === actor && g.clientId === clientId && g.capability === cap && member(actor).active);
+    isOwner(actor) || (grants.some((g) => g.memberId === actor && g.clientId === clientId && g.capability === cap) && member(actor).active);
   const requireActor = (actor: MemberId, clientId: ClientId, cap: Capability) => {
     if (!actorHas(actor, clientId, cap)) throw new ForbiddenError(`Actor lacks ${cap}`);
   };
@@ -215,10 +230,12 @@ export function createStudio(deps: StudioDeps): Studio {
     if (holders(clientId, cap).length === 0) throw new CapabilityMissingError(cap);
   };
   const providerFor = (clientId: ClientId, cap: Capability): TextProvider => {
-    const h = holders(clientId, cap)[0];
-    const provider = h?.adapterId ? deps.providers[h.adapterId] : undefined;
-    if (!provider) throw new CapabilityMissingError(cap);
-    return provider;
+    // A human grant has no adapter, so use the first active holder that has a configured provider.
+    for (const h of holders(clientId, cap)) {
+      const provider = h.adapterId ? deps.providers[h.adapterId] : undefined;
+      if (provider) return provider;
+    }
+    throw new CapabilityMissingError(cap);
   };
 
   // ---- research ----
@@ -363,6 +380,7 @@ export function createStudio(deps: StudioDeps): Studio {
       },
       content: {
         async draftWeek({ weekStart }) {
+          requireActor(actor, clientId, "content.draft");
           requireModule(clientId, "content.draft");
           const accepted = [...c.findings.values()].filter((f) => f.decision === "accepted");
           const acceptedIds = accepted.map((f) => f.id);
@@ -385,6 +403,7 @@ export function createStudio(deps: StudioDeps): Studio {
           return created;
         },
         async applyComments(comments: Comment[]): Promise<ProposalSet> {
+          requireActor(actor, clientId, "content.draft");
           requireModule(clientId, "content.draft");
           comments.forEach((cm) => {
             scopePiece(c, cm.pieceId);
@@ -435,6 +454,7 @@ export function createStudio(deps: StudioDeps): Studio {
           return { proposals: out, conflicts };
         },
         acceptProposal(proposalId) {
+          requireActor(actor, clientId, "content.draft");
           requireModule(clientId, "content.draft");
           const st = proposals.get(proposalId);
           if (!st || st.clientId !== clientId) throw new NotFoundError();
@@ -449,7 +469,8 @@ export function createStudio(deps: StudioDeps): Studio {
       },
       arabic: {
         markReviewed(revisionId) {
-          requireHuman(actor);
+          // P0: the Arabic reviewer is the owner only. Staff and agents cannot set the flag, even inside their own scope.
+          if (!isOwner(actor)) throw new ForbiddenError("Only the owner can mark Arabic reviewed in P0");
           const r = scopeRevision(c, revisionId);
           const ps = scopePiece(c, r.pieceId);
           if (!r.fields.caption_ar) throw new ValidationError(["caption_ar"], "No Arabic text to review");
@@ -468,6 +489,8 @@ export function createStudio(deps: StudioDeps): Studio {
           if (existing && ps.approvedRevisionId === revisionId && ps.status === "approved") return existing;
           if (ps.status === "blocked") throw new ConflictError("Blocked piece cannot be approved");
           if (ps.latestRevisionId !== revisionId) throw new ConflictError("Only the latest revision can be approved");
+          // Arabic text is a draft until a human reviews this exact revision. English-only revisions are not affected.
+          if (r.fields.caption_ar && !arabicReviewed.has(r.id)) throw new ConflictError("Arabic review is required for this exact revision before approval");
           const a: Approval = freeze({
             id: nextId("APR"), clientId, pieceId, revisionId, contentHash: r.contentHash,
             approvedBy: actor, approvedAt: now(), policyVersion: "p0-1",
@@ -489,6 +512,11 @@ export function createStudio(deps: StudioDeps): Studio {
           requireHuman(actor);
           const approval = approvals.find((a) => a.id === input.approvalId && a.clientId === clientId);
           if (!approval) throw new NotFoundError();
+          // Revision integrity: a decision applies only to the piece's current revision. A superseded approval stays on its old
+          // revision, so the decision is refused before anything is recorded or any piece state changes.
+          if (approval.revisionId !== scopePiece(c, approval.pieceId).latestRevisionId) {
+            throw new ConflictError("This approval is for an earlier revision; a decision can only be recorded on the current revision");
+          }
           if (!CHANNELS.includes(input.channel)) throw new ValidationError(["channel"]);
           if (!OUTCOMES.includes(input.outcome)) throw new ValidationError(["outcome"]);
           const requested = (input.fieldsRequested ?? FIELDS) as FieldName[];
@@ -582,7 +610,7 @@ export function createStudio(deps: StudioDeps): Studio {
     },
     team: {
       registerAgent(actor, input) {
-        requireHuman(actor);
+        requireOwner(actor);
         const acc = members.get(input.accountableMemberId);
         if (!acc || acc.kind !== "human") throw new ValidationError(["accountableMemberId"], "Accountable member must be a human");
         const id = nextId("agent");
@@ -590,7 +618,7 @@ export function createStudio(deps: StudioDeps): Studio {
         return id;
       },
       grant(actor, memberId, capability, clientId) {
-        requireHuman(actor);
+        requireOwner(actor);
         if (!CAPABILITIES.includes(capability)) throw new ValidationError(["capability"], "Unknown capability");
         member(memberId);
         if (!clients.has(clientId)) throw new NotFoundError();
@@ -598,8 +626,8 @@ export function createStudio(deps: StudioDeps): Studio {
           grants.push({ memberId, capability, clientId });
         }
       },
-      pause(actor, memberId) { requireHuman(actor); member(memberId).active = false; },
-      resume(actor, memberId) { requireHuman(actor); member(memberId).active = true; },
+      pause(actor, memberId) { requireOwner(actor); member(memberId).active = false; },
+      resume(actor, memberId) { requireOwner(actor); member(memberId).active = true; },
     },
     modules(actor, clientId): Modules {
       scopeClient(actor, clientId);

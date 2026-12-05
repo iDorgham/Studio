@@ -22,7 +22,9 @@ describe("A32 bilingual", () => {
   it("export HTML marks Arabic as rtl/ar and keeps English ltr/en, with mixed text isolated", () => {
     const { studio, dorgham } = createTestStudio();
     const s = studio.session(dorgham).forClient("lodge");
-    s.approvals.approve("LDG-03", s.getPiece("LDG-03").latestRevisionId);
+    const r0 = s.getPiece("LDG-03").latestRevisionId;
+    s.arabic.markReviewed(r0); // Arabic text present: human review of this exact revision before approval (A32)
+    s.approvals.approve("LDG-03", r0);
     const html = renderExportHtml(s.exports.build("2027-01-04"));
     expect(html).toMatch(/<[^>]+dir="rtl"[^>]*lang="ar"|<[^>]+lang="ar"[^>]*dir="rtl"/);
     expect(html).toMatch(/lang="en"/);
@@ -32,6 +34,7 @@ describe("A32 bilingual", () => {
     const { studio, dorgham } = createTestStudio();
     const s = studio.session(dorgham).forClient("lodge");
     const r = s.getRevision(s.getPiece("LDG-03").latestRevisionId);
+    s.arabic.markReviewed(r.id);
     s.approvals.approve("LDG-03", r.id);
     const pack = s.exports.build("2027-01-04");
     const text = Object.values(pack.files).join("\n");
@@ -102,7 +105,9 @@ describe("A34 client decision", () => {
   const approved = () => {
     const ctx = createTestStudio();
     const s = ctx.studio.session(ctx.dorgham).forClient("lodge");
-    const approval = s.approvals.approve("LDG-03", s.getPiece("LDG-03").latestRevisionId);
+    const r0 = s.getPiece("LDG-03").latestRevisionId;
+    s.arabic.markReviewed(r0); // Arabic text present: human review before approval (A32)
+    const approval = s.approvals.approve("LDG-03", r0);
     return { ctx, s, approval };
   };
   it("cannot be recorded before editorial approval", () => {
@@ -125,6 +130,18 @@ describe("A34 client decision", () => {
     const r = s.getRevision(p.latestRevisionId);
     expect(() => s.saveRevision("LDG-03", { baseRevisionId: r.id, fields: { caption_ar: "x" } })).toThrow(ValidationError);
     expect(() => s.saveRevision("LDG-03", { baseRevisionId: r.id, fields: { caption_en: "shorter" } })).not.toThrow();
+  });
+  it("a decision on a superseded approval is refused with a conflict and changes no piece, approval or export", () => {
+    const { s, approval } = approved();
+    s.saveRevision("LDG-03", { baseRevisionId: approval.revisionId, fields: { caption_en: "changed after approval" } });
+    const pieceBefore = s.getPiece("LDG-03");
+    const approvalBefore = s.approvals.get("LDG-03");
+    const exportBefore = s.exports.build("2027-01-04").manifest;
+    expect(() => s.clientDecisions.record({ approvalId: approval.id, channel: "call", outcome: "changes_requested", note: "shorten", fieldsRequested: ["caption_en"] })).toThrow(ConflictError);
+    expect(() => s.clientDecisions.record({ approvalId: approval.id, channel: "whatsapp", outcome: "approved", note: "ok" })).toThrow(ConflictError);
+    expect(s.getPiece("LDG-03")).toEqual(pieceBefore);
+    expect(s.approvals.get("LDG-03")).toEqual(approvalBefore);
+    expect(s.exports.build("2027-01-04").manifest).toEqual(exportBefore);
   });
   it("an agent cannot record a client decision", () => {
     const { ctx, approval } = approved();

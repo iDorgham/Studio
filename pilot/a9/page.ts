@@ -181,11 +181,15 @@ code { overflow-wrap: anywhere; }
   }
 
   // Runs a write, then reloads so the page shows the server state (including after a rejected write).
-  function act(method, path, body, okText) {
+  // "keep" names a text field whose typed value is put back after a refused write, so a refusal never loses the note.
+  function act(method, path, body, okText, keep) {
     if (!clientReady()) { msg("Load the selected client before acting on it.", false); return; }
     api(method, path, body).then(function (r) {
       var text = r.ok ? okText(r.body) : errorText(r);
-      load(function () { msg(text, r.ok); });
+      load(function () {
+        msg(text, r.ok);
+        if (!r.ok && keep) { var field = $(keep.id); if (field) field.value = keep.value; }
+      });
     }).catch(function () { msg("Cannot reach the local pilot server.", false); });
   }
 
@@ -252,12 +256,15 @@ code { overflow-wrap: anywhere; }
           act("POST", "/api/submit", { client: current.client.id, pieceId: p.id, revisionId: rev.id },
             function (b) { return "Submitted " + b.id + " for review (status " + b.status + ")."; });
         } });
-      var rrNote = node("textarea", { id: "rr-" + p.id, rows: "2", "aria-label": "Internal note for changes on " + p.id,
+      // 500 is the server's limit on the raw note text (it checks the string length before trimming); the browser counts the same units.
+      var rrNote = node("textarea", { id: "rr-" + p.id, rows: "2", maxlength: "500", "aria-label": "Internal note for changes on " + p.id,
         props: { value: "", readOnly: ro } });
       var requestBtn = node("button", { type: "button", text: "Request changes (internal)", props: { disabled: ro || p.status !== "in_review" },
         on: function () {
-          act("POST", "/api/review/request-changes", { client: current.client.id, pieceId: p.id, revisionId: rev.id, note: rrNote.value },
-            function (b) { return "Changes requested on " + b.id + "; it is draft again. Edit to create a new revision, then submit it."; });
+          var typed = rrNote.value;
+          act("POST", "/api/review/request-changes", { client: current.client.id, pieceId: p.id, revisionId: rev.id, note: typed },
+            function (b) { return "Changes requested on " + b.id + "; it is draft again. Edit to create a new revision, then submit it."; },
+            { id: "rr-" + p.id, value: typed });
         } });
       var approveBtn = node("button", { type: "button", text: "Approve this revision", props: { disabled: ro || p.status === "blocked" || approvedHere || arabicNeeded },
         on: function () {

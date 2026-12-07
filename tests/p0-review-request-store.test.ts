@@ -47,6 +47,38 @@ describe("internal review request: persistence and compatibility (synthetic stor
     }
   });
 
+  it("a review record read back after reopening is a detached, read-only snapshot of the stored record", () => {
+    const dir = mkdtempSync(join(tmpdir(), "studio-rr-"));
+    const file = join(dir, "studio.db");
+    try {
+      initStudioStore(file);
+      const store1 = openStudioStore(file);
+      const first = createTestStudio({ store: store1 });
+      const s1 = first.studio.session(first.dorgham).forClient("lodge");
+      const r0 = s1.getPiece("LDG-03").latestRevisionId;
+      s1.review.submit("LDG-03", r0);
+      s1.review.requestChanges("LDG-03", r0, NOTE);
+      store1.close();
+
+      const store2 = openStudioStore(file);
+      try {
+        const second = createTestStudio({ store: store2 });
+        const s2 = second.studio.session(second.dorgham).forClient("lodge");
+        const view = s2.getPiece("LDG-03").reviewRequest!;
+        expect(Object.isFrozen(view)).toBe(true);
+        expect(() => {
+          (view as { note: string }).note = "changed by a caller";
+        }).toThrow(TypeError);
+        expect(s2.getPiece("LDG-03").reviewRequest?.note).toBe(NOTE);
+        expect(s2.listPieces().find((p) => p.id === "LDG-03")?.reviewRequest).not.toBe(view);
+      } finally {
+        store2.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("a piece record written without the field loads with no review request, and the record is not rewritten to add one", () => {
     const dir = mkdtempSync(join(tmpdir(), "studio-rr-"));
     const file = join(dir, "studio.db");

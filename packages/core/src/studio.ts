@@ -250,12 +250,13 @@ export function createStudio(deps: StudioDeps): Studio {
   // ---- revisions ----
   const revisionView = (c: ClientState, r: Revision): Revision => freeze({ ...r, arabicReviewed: arabicReviewed.has(r.id) });
   // The stored review record is dropped unless the caller is allowed to see the internal note (projection, not UI hiding).
+  // A permitted view gets a detached, frozen copy, so neither a live nor a reopened stored record can be changed through it.
   const pieceView = (p: PieceState, showReviewNote: boolean): Piece => {
     const { reviewRequest, ...rest } = p;
     return freeze({
       ...rest,
       reopenedFields: freeze([...p.reopenedFields]) as FieldName[],
-      ...(showReviewNote && reviewRequest ? { reviewRequest } : {}),
+      ...(showReviewNote && reviewRequest ? { reviewRequest: freeze({ ...reviewRequest }) } : {}),
     });
   };
 

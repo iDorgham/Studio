@@ -13,10 +13,12 @@ export interface Revision {
   readonly fields: Readonly<Fields>; readonly contentHash: string; readonly insightIds: readonly string[];
   readonly createdBy: MemberId; readonly createdAt: string; readonly arabicReviewed: boolean;
 }
+/** Internal owner request for changes on one exact revision. Never part of client-facing exports or client decisions. */
+export interface ReviewRequest { readonly revisionId: string; readonly note: string; readonly requestedBy: MemberId; readonly requestedAt: string }
 export interface Piece {
   readonly id: string; readonly clientId: ClientId; readonly date: string; readonly format: string;
   readonly status: PieceStatus; readonly latestRevisionId: string; readonly approvedRevisionId: string | null;
-  readonly reopenedFields: readonly FieldName[];
+  readonly reopenedFields: readonly FieldName[]; readonly reviewRequest?: ReviewRequest;
 }
 export interface Finding {
   id: string; category: "market_trends" | "seasonal_events" | "competitor_observations" | "client_performance";
@@ -66,7 +68,7 @@ export interface SeedClient { id: ClientId; label: string; brandGuide: string; p
 export interface SeedData { members: SeedMember[]; clients: SeedClient[] }
 export interface StoredMember { id: MemberId; kind: "human" | "agent"; name: string; active: boolean; adapterId?: string; accountableMemberId?: MemberId }
 export interface StoredGrant { memberId: MemberId; capability: Capability; clientId: ClientId }
-export interface StoredPiece { id: string; clientId: ClientId; date: string; format: string; status: PieceStatus; latestRevisionId: string; approvedRevisionId: string | null; reopenedFields: FieldName[] }
+export interface StoredPiece { id: string; clientId: ClientId; date: string; format: string; status: PieceStatus; latestRevisionId: string; approvedRevisionId: string | null; reopenedFields: FieldName[]; reviewRequest?: ReviewRequest }
 export interface StoredClientData {
   def: { id: ClientId; label: string; brandGuide: string; allowlist: string[] };
   pieces: StoredPiece[]; revisions: Omit<Revision, "arabicReviewed">[]; findings: Finding[]; approvals: Approval[]; decisions: ClientDecision[]; arabicReviewed: string[];
@@ -103,6 +105,10 @@ export interface ScopedStudio {
     acceptProposal(proposalId: string): Revision;
   };
   arabic: { markReviewed(revisionId: string): Revision };
+  review: {
+    submit(pieceId: string, revisionId: string): Piece;
+    requestChanges(pieceId: string, revisionId: string, note: string): Piece;
+  };
   approvals: { approve(pieceId: string, revisionId: string): Approval; get(pieceId: string): Approval | null };
   clientDecisions: { record(input: { approvalId: string; channel: ClientDecision["channel"]; outcome: ClientDecision["outcome"]; note: string; evidence?: string; fieldsRequested?: FieldName[] }): ClientDecision };
   exports: { build(weekStart: string): ExportPack };

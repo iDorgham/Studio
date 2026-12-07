@@ -27,7 +27,7 @@ describe("P0 Arabic reviewer is the owner only", () => {
 
     expect(() => staff.arabic.markReviewed(rev.id)).toThrow(ForbiddenError);
     expect(owner.getRevision(rev.id).arabicReviewed).toBe(false);
-    expect(() => staff.approvals.approve("LDG-03", rev.id)).toThrow(ConflictError);
+    expect(() => staff.approvals.approve("LDG-03", rev.id)).toThrow(ForbiddenError); // P0: final approval is owner-only (run137)
     expect(owner.getPiece("LDG-03")).toEqual(before);
     expect(owner.approvals.get("LDG-03")).toBeNull();
   });

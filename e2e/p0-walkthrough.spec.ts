@@ -33,8 +33,18 @@ test.afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/** In GitHub Actions, registers this run's access value for masking before any failure could print its link. */
+function maskInActions(server: PilotServer): void {
+  if (process.env.GITHUB_ACTIONS !== "true") return;
+  const value = new URL(server.entryUrl).hash.slice(1);
+  // If the link changes shape, fail here (without printing it) instead of masking nothing.
+  if (!/^[0-9a-f]{64}$/.test(value)) throw new Error("pilot access link has no value to mask");
+  // The leading newline keeps the workflow command at the start of a line, where the runner reads it.
+  process.stdout.write(`\n::add-mask::${value}\n`);
+}
 async function serve(persona: Persona): Promise<PilotServer> {
   const s = await startPilot({ dbPath: db, repoRoot, persona, port: 0 });
+  maskInActions(s);
   servers.push(s);
   return s;
 }

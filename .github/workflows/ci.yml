@@ -38,3 +38,30 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Default ref: the PR's merge with the base branch, the same code typecheck and test run.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The Chromium build is the one the locked @playwright/test version expects.
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm e2e
+      # The config has no HTML reporter; test-results/ holds failure details.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-results
+          path: test-results/
+          if-no-files-found: ignore

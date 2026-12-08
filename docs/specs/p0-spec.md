@@ -30,7 +30,7 @@ Flow: select client+week -> research brief (fixture or allowlisted fetch, operat
 |---|---|---|
 | A1 | tests/a1-isolation | includes All-clients read-only view |
 | A3 (P0 part) | tests/a3-revisions-export | immutability, no-op save, conflict, export, stale approval |
-| A9, A30 | e2e/p0-walkthrough.spec.ts | `test.fixme` until the web app exists |
+| A9, A30 | e2e/p0-walkthrough.spec.ts | `pnpm e2e`, desktop and handset; only the PDF shaping snapshot stays `test.fixme` |
 | A12 (Lodge) | tests/a12-scoped-edits | five comments, three drafts, conflict surfaced |
 | A27 (P0 part) | tests/a27-approval | no external effects; agent cannot approve |
 | A31 | tests/a31-research | five evidence states, claim gate, stale-by-clock, accepted-only drafting |
@@ -43,10 +43,20 @@ Flow: select client+week -> research brief (fixture or allowlisted fetch, operat
 
 ## 4. Known gaps and assumptions (flag, do not guess)
 - Claude JSON envelope shape (`type`, `is_error`, `result`) is assumed from standard output; confirm against the spike report before implementing `parseClaudeJson`.
-- Next.js UI is not specified here beyond e2e skeletons; the visual mockup is still missing.
-- The review transitions and the synthetic Lodge export pack are implemented locally for the synthetic pilot (§2, STUDIO-P0-LODGE-WEEK-01); other workflow, export and delivery work is not implemented. Final approval is owner-only (§5), enforced in the synthetic P0 pilot (run137). Internal request-changes is one optional review-request record (§2, run140). Browser evidence: run 144 (41 checks: owner path through the controls, approval of the new exact revision, export without the note) and run 147 (14 checks: Submit state on the refused and on the new revision). Not covered: a full-suite run on the current bundle (the last full run, 270 passed and 2 skipped, predates the run-143 projection), Friends and keyboard paths, handset, device, deployment and notifications. The client-decision outcome `changes_requested` is unchanged.
-- Typecheck (`tsc`) is part of the evidence and runs in CI. e2e is excluded from `tsconfig.json` until Playwright is installed.
+- The browser UI is the local synthetic pilot in `pilot/a9` (§4a), not a Next.js app. There is still no visual mockup.
+- The review transitions and the synthetic Lodge export pack are implemented locally for the synthetic pilot (§2, STUDIO-P0-LODGE-WEEK-01); other workflow, export and delivery work is not implemented. Final approval is owner-only (§5), enforced in the synthetic P0 pilot (run137). Internal request-changes is one optional review-request record (§2, run140). Earlier browser evidence: run 144 (41 checks: owner path through the controls, approval of the new exact revision, export without the note) and run 147 (14 checks: Submit state on the refused and on the new revision). The current coverage is §4a: `pnpm e2e` runs the owner, Friends isolation and keyboard paths at desktop and handset sizes. Not covered: a physical device, a screen reader, PDF export, deployment and notifications. The client-decision outcome `changes_requested` is unchanged.
+- Typecheck (`tsc`) is part of the evidence and runs in CI. e2e is typechecked too. The pull-request CI has an `e2e` job that installs Chromium and runs `pnpm e2e` on the PR's merge with the base branch, masking each run's pilot access value in the job log; it is not one of the required checks in `.factory/policy.yaml`.
 - Dependency versions are not pinned in `package.json`; `pnpm add -D` will pin them (vitest, typescript, @types/node, later zod, playwright).
+
+## 4a. STU-001 browser walkthrough (local pilot, `pilot/a9`)
+Tests: `tests/stu-001-*.test.ts` and `e2e/p0-walkthrough.spec.ts` (`pnpm e2e`).
+- **Anonymous access is denied.** Each `serve` run makes one random access link. The token is carried in the URL fragment (not sent in the HTTP request), exchanged in a same-origin POST body, and removed from browser history before exchange. The CLI opens the default browser without printing the token. Opening the link sets an HttpOnly, SameSite=Strict cookie. The main page (`/`) and the protected API endpoints get 401 without that run's cookie. Two routes are reachable without it, because they are how it is obtained: `GET /access` (a static entry page with no client data) and `POST /api/session` (same-origin; a valid token returns the cookie, anything else 401). The persona is still fixed at launch on the server; the cookie identifies the run, never a client, member or role.
+- **Exact revision on screen.** While a piece has unsaved edits, submit, request changes, Arabic review and approval are disabled. A save sends only the fields that changed. Typed edits survive other actions until saved.
+- **Client changes_requested** needs at least one field to reopen. Other fields are read-only until the next revision.
+- **Client decision history** is readable by humans in the client's scope (`clientDecisions.list`), shown per piece and persisted. Agents are refused. Recording stays local; nothing is sent.
+- **Direction:** a caption's `<bdi>` carries its field's declared direction (`en` ltr, `ar` rtl), so Arabic that starts with a Latin word stays right-to-left. The title keeps automatic direction.
+- **Synthetic label:** the pilot's HTML export carries a visible SYNTHETIC SAMPLE line. `packHash` is unchanged by it.
+- Keyboard focus stays on, or next to, the control that was used after the view reloads.
 
 ## 5. Decisions
 - **2026-12-05, final approval in the synthetic P0 pilot (approved by Dorgham):** final approval of a piece is reserved to the explicit owner, Dorgham. Other humans, including staff in scope, and agents cannot give final approval. Unchanged: the non-blocked and latest-exact-revision restrictions, the human Arabic review rule for that exact revision, enabled-module and capability checks, client scope, drafting and editor access, and the client-decision policy. Runtime enforces it since run137: `approve()` is owner-only.

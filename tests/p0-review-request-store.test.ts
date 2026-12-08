@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createTestStudio } from "@studio/testing";
 import { initStudioStore, openStudioStore } from "@studio/adapters";
-import { initPilotStore, startPilot } from "../pilot/a9/app";
+import { initPilotStore } from "../pilot/a9/app";
+import { cookieOf, startPilot } from "./pilot-session";
 
 // Synthetic store file in a fresh temp directory, removed afterwards. No real client data.
 const WEEK = "2027-01-04";
@@ -15,7 +16,7 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 async function call(base: string, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
   const res = await fetch(base + path, {
     method,
-    headers: body === undefined ? {} : { origin: base, "content-type": "application/json" },
+    headers: { cookie: cookieOf(base), ...(body === undefined ? {} : { origin: base, "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, json: await res.json() };

@@ -579,6 +579,12 @@ export function createStudio(deps: StudioDeps): Studio {
           }
           return d;
         },
+        list(pieceId) {
+          requireHuman(actor);
+          scopePiece(c, pieceId);
+          const own = new Set(approvals.filter((a) => a.clientId === clientId && a.pieceId === pieceId).map((a) => a.id));
+          return decisions.filter((d) => own.has(d.approvalId));
+        },
       },
       exports: {
         build(weekStart) { return buildPack(c, weekStart); },

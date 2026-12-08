@@ -16,6 +16,12 @@ Covered (synthetic Lodge week 2027-01-04):
 - Friends human (separate process): Friends-only client list, no Lodge text, Lodge request and export not found, and the draft control disabled. Server refusal of Friends writes is tested in `tests/a9-pilot.test.ts`, not by this browser check.
 - RTL/LTR: Arabic caption `dir=rtl lang=ar`, English `dir=ltr lang=en`, at desktop and handset.
 
-Not covered (do not treat as A9/A30 done): the export preview frame is not a Tab stop in headless Chrome and is excluded;
-no colour-scheme or Arabic visual-snapshot checks; no screen reader; no real device, real timing or spreadsheet baseline;
+- STU-001: the run opens each pilot through its fragment-only access link (token is not printed or sent in a request URL); an anonymous request is refused; focus returns after a reload;
+  unsaved edits block submit and approval; a client change request needs a field and reopens only that one; decision history
+  survives a restart; Arabic that starts with a Latin name stays right-to-left; text contrast in light and dark.
+
+The Playwright acceptance for A9 and A30 is separate: `pnpm e2e` (`e2e/p0-walkthrough.spec.ts`).
+
+Not covered by this script (do not treat it alone as A9/A30 done): the export preview frame is not a Tab stop in headless Chrome and is excluded;
+no Arabic visual-snapshot checks; no screen reader; no real device, real timing or spreadsheet baseline;
 no PDF export. Output (screenshots, `report.json`, Chrome profile, build) stays in the chosen output folder.

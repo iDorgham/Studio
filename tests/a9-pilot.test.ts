@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { request as httpRequest } from "node:http";
-import { initPilotStore, startPilot, type PilotServer } from "../pilot/a9/app";
+import { initPilotStore, type PilotServer } from "../pilot/a9/app";
+import { cookieOf, startPilot } from "./pilot-session";
 
 // A9 local pilot, driven over real HTTP on 127.0.0.1 (ephemeral port). Synthetic fixtures only. This file is the local server
 // and domain check. It is NOT the browser walkthrough: that is recorded separately and is needed before A9 counts as done.
@@ -27,7 +28,7 @@ async function call(base: string, method: string, path: string, body?: unknown):
   const res = await fetch(base + path, {
     method,
     // A same-origin JSON write, as the browser UI sends it: the exact server origin and application/json.
-    headers: body === undefined ? {} : { origin: base, "content-type": "application/json" },
+    headers: { cookie: cookieOf(base), ...(body === undefined ? {} : { origin: base, "content-type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, json: await res.json() };
@@ -168,7 +169,7 @@ describe("A9 pilot: owner walkthrough over the local UI API", () => {
   });
 
   it("bad requests are refused: a non-JSON body, a host other than 127.0.0.1, and an unknown client id", async () => {
-    const bad = await fetch(owner.url + "/api/draft", { method: "POST", headers: { origin: owner.url, "content-type": "application/json" }, body: "not json" });
+    const bad = await fetch(owner.url + "/api/draft", { method: "POST", headers: { cookie: cookieOf(owner.url), origin: owner.url, "content-type": "application/json" }, body: "not json" });
     expect(bad.status).toBe(400);
     const hostStatus = await new Promise<number>((resolve, reject) => {
       const req = httpRequest({ host: "127.0.0.1", port: Number(new URL(owner.url).port), path: "/api/session", headers: { host: "evil.example" } }, (res) => {
@@ -302,7 +303,8 @@ describe("A9 pilot: write requests are refused before any body is read; ordinary
   function rawPost(headers: Record<string, string>, body: string): Promise<number> {
     const port = Number(new URL(server.url).port);
     return new Promise<number>((resolve, reject) => {
-      const req = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/api/finding/decide", headers: { host: `127.0.0.1:${port}`, ...headers } }, (res) => {
+      // The cookie is sent so these refusals come from the write policy: a hostile page would carry the cookie too.
+      const req = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/api/finding/decide", headers: { host: `127.0.0.1:${port}`, cookie: cookieOf(server.url), ...headers } }, (res) => {
         res.resume();
         resolve(res.statusCode ?? 0);
       });
@@ -337,7 +339,7 @@ describe("A9 pilot: write requests are refused before any body is read; ordinary
 
   it("an ordinary same-origin JSON write from the server's own origin is accepted and changes state", async () => {
     const res = await fetch(server.url + "/api/finding/decide", {
-      method: "POST", headers: { origin: server.url, "content-type": "application/json" }, body: JSON.stringify(decision),
+      method: "POST", headers: { cookie: cookieOf(server.url), origin: server.url, "content-type": "application/json" }, body: JSON.stringify(decision),
     });
     expect(res.status).toBe(200);
     expect(await decisionOf()).toBe("accepted");

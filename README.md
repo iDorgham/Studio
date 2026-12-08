@@ -10,7 +10,7 @@
 
 An internal studio for planning, drafting and approving weekly social media content for small hospitality clients. An AI-assisted team drafts; a human approves; the client decides; nothing goes out without an exact, recorded approval.
 
-> **Status:** workspace, specs, synthetic fixtures and the P0 implementation are done. The suite runs in CI on pull requests. There is no web UI yet.
+> **Status:** workspace, specs, synthetic fixtures and the P0 implementation are done. The suite runs in CI on pull requests. A local, loopback-only web UI over synthetic data (`pilot/a9`) walks through the P0 week, with Playwright acceptance (`pnpm e2e`). It is not deployed, and it makes no real Claude CLI call.
 
 ---
 
@@ -102,7 +102,7 @@ Three capabilities exist in P0, and only these: `research.read`, `content.draft`
 │   ├── adapters/    Claude CLI provider adapter and related contracts
 │   └── testing/     Test harness: seeded studio, fake text provider, fake fetch
 ├── tests/           Executable acceptance tests (vitest), one file per acceptance area
-├── e2e/             Playwright walkthrough, marked test.fixme until the web app exists
+├── e2e/             Playwright walkthrough of the local pilot (pnpm e2e)
 ├── fixtures/        Synthetic workbook, brand voice, research and gold examples
 │   ├── lodge/
 │   └── friends/
@@ -172,10 +172,10 @@ The P0 spec ([`docs/specs/p0-spec.md`](docs/specs/p0-spec.md)) maps each accepta
 | A27 | Approval is human-only, with no external effects | `tests/a27-approval.test.ts` |
 | A31 | Research evidence states, claim gate, accepted-only drafting | `tests/a31-research.test.ts` |
 | A32–A36 | Language, team capabilities, client decision, public fetch, Arabic review | `tests/a32-a36-language-team-client.test.ts`, `tests/a35-public-fetch.test.ts` |
-| A9, A30 | Owner walkthrough and accessibility (desktop and handset) | `e2e/p0-walkthrough.spec.ts` (`test.fixme`) |
+| A9, A30 | Owner walkthrough and accessibility (desktop and handset) | `e2e/p0-walkthrough.spec.ts` (`pnpm e2e`; PDF shaping stays `test.fixme`) |
 | Provider | Claude adapter contract (fake `spawn` only) | `tests/claude-adapter-contract.test.ts` |
 
-The Playwright suite and the real Claude CLI call are out of scope for Step 3.
+The Playwright suite covers the local pilot at desktop and handset sizes. PDF export and its Arabic-shaping snapshot are not built (`test.fixme`), and the real Claude CLI call is out of scope: the pilot drafts with a fake text provider and the adapter is tested against a fake `spawn`.
 
 ---
 
@@ -203,7 +203,7 @@ The Playwright suite and the real Claude CLI call are out of scope for Step 3.
 - [x] Stack approved (TypeScript web app, SQLite behind a repository interface, one server-side data-access layer that enforces client scope). Store layout, persistence rules and export format are still open.
 - [ ] Approve the two P0 exceptions: configurable text provider and allowlisted public fetch
 - [x] Implement P0 until `pnpm test` is fully green (merged in PR #2)
-- [ ] Web UI for the P0 walkthrough, with Playwright acceptance
+- [x] Local synthetic web UI for the P0 walkthrough, with Playwright acceptance
 - [ ] Record the spreadsheet baseline for one real week
 - [ ] Post-P0 phases (see PRD v1.1)
 

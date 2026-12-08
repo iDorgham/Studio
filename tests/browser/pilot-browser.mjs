@@ -93,7 +93,9 @@ function startPilot(persona) {
       const base = out.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/);
       const link = entry.match(/(http:\/\/127\.0\.0\.1:\d+\/access#[a-f0-9]{64})/);
       if (base && link) {
-        if (out.includes("/access#") || out.includes("access=")) { reject(new Error("pilot wrote an access token to stdout")); return; }
+        const token = link[1].split("#")[1];
+        // The bare value counts too: it can be printed without any URL around it.
+        if (out.includes(token) || out.includes("/access#") || out.includes("access=")) { reject(new Error("pilot wrote an access token to stdout")); return; }
         resolveStart({ url: base[1], entry: link[1], child });
       }
     };

@@ -18,19 +18,41 @@ let db = "";
 const servers: PilotServer[] = [];
 let requested: string[] = [];
 
+/** Origins of the pilots this test started. A closed one stays listed: its requests were legitimate when made. */
+const pilotOrigins = new Set<string>();
+/** True only for this test's own pilots and for URLs that never reach the network. Another local service is refused. */
+const allowedRequest = (url: string) => /^(blob|data|about):/.test(url) || pilotOrigins.has(new URL(url).origin);
+
 test.beforeEach(({ context }) => {
   dir = mkdtempSync(join(tmpdir(), "studio-e2e-"));
   db = join(dir, "pilot.db");
   initPilotStore(db, repoRoot);
   requested = [];
+  pilotOrigins.clear();
   context.on("request", (r) => requested.push(r.url()));
 });
 test.afterEach(async () => {
-  // No action in the UI may leave the machine.
-  expect(requested.filter((u) => !/^(http:\/\/127\.0\.0\.1:\d+(?:\/|$)|blob:|data:|about:)/.test(u))).toEqual([]);
-  expect(requested.some((u) => /access=|#(?:[a-f0-9]{64})/i.test(u))).toBe(false);
-  for (const s of servers.splice(0)) await s.close();
-  rmSync(dir, { recursive: true, force: true });
+  // Cleanup runs even when an assertion here fails.
+  try {
+    // No action in the UI may leave this test's pilot servers.
+    expect(requested.filter((u) => !allowedRequest(u))).toEqual([]);
+    expect(requested.some((u) => /access=|#(?:[a-f0-9]{64})/i.test(u))).toBe(false);
+  } finally {
+    try {
+      const closed = await Promise.allSettled(servers.splice(0).map((s) => s.close()));
+      // Soft, so a failed close is reported next to an assertion failure above instead of replacing it.
+      expect.soft(closed.flatMap((r) => (r.status === "rejected" ? [String(r.reason)] : [])), "pilot server teardown").toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("the request allowlist accepts this test's pilot and refuses any other local service", async () => {
+  const pilot = await serve("owner");
+  expect([`${pilot.url}/api/week`, "data:text/plain,x", `blob:${pilot.url}/id`, "about:srcdoc"].every(allowedRequest)).toBe(true);
+  const otherPort = Number(new URL(pilot.url).port) === 1 ? 2 : 1;
+  expect([`http://127.0.0.1:${otherPort}/`, `http://localhost:${new URL(pilot.url).port}/`, "https://example.invalid/"].filter(allowedRequest)).toEqual([]);
 });
 
 /** In GitHub Actions, registers this run's access value for masking before any failure could print its link. */
@@ -45,6 +67,7 @@ function maskInActions(server: PilotServer): void {
 async function serve(persona: Persona): Promise<PilotServer> {
   const s = await startPilot({ dbPath: db, repoRoot, persona, port: 0 });
   maskInActions(s);
+  pilotOrigins.add(new URL(s.url).origin);
   servers.push(s);
   return s;
 }
@@ -182,10 +205,15 @@ for (const viewport of VIEWPORTS) {
       await says(page, record, "Choose at least one field");
       await expect(page.locator("#card-LDG-03")).toContainText("Approved: this revision.");
 
+      // Unsaved text typed before the request must not survive in a field the request locks.
+      const savedTitle = await page.locator("#title-LDG-03").inputValue();
+      await page.locator("#title-LDG-03").fill("Synthetic unsaved title.");
       await page.getByLabel("Client outcome for LDG-03").selectOption("changes_requested");
       await page.locator("#decisions input[value=caption_en]").check();
       await says(page, record, "Nothing was sent");
       await expect(page.locator("#card-LDG-03")).toContainText("Client requested changes");
+      await expect(page.locator("#title-LDG-03")).toHaveValue(savedTitle);
+      await expect(page.locator("#card-LDG-03 .unsaved")).toBeHidden();
       await expect(page.locator("#title-LDG-03")).not.toBeEditable();
       await expect(page.locator("#ar-LDG-03")).not.toBeEditable();
       await page.locator("#en-LDG-03").fill("Synthetic shorter line.");

@@ -267,7 +267,10 @@ code { overflow-wrap: anywhere; }
       function locked(field) { return ro || (clientChanges && p.reopenedFields.indexOf(field) < 0); }
       var key = current.client.id + ":" + p.id;
       var saved = { title: rev.fields.title || "", caption_en: rev.fields.caption_en || "", caption_ar: rev.fields.caption_ar || "" };
-      var typed = drafts[key] && drafts[key].revisionId === rev.id ? drafts[key].values : saved;
+      var cached = drafts[key] && drafts[key].revisionId === rev.id ? drafts[key].values : saved;
+      // A client change request can lock a field after it was typed in. A locked field shows, and keeps, only saved text.
+      var typed = {};
+      Object.keys(saved).forEach(function (f) { typed[f] = locked(f) ? saved[f] : cached[f]; });
       var title = node("input", { id: "title-" + p.id, type: "text", dir: "auto", "aria-label": "Title for " + p.id,
         props: { value: typed.title, readOnly: locked("title") } });
       var en = node("textarea", { id: "en-" + p.id, lang: "en", dir: "ltr", rows: "3", "aria-label": "Caption (English) for " + p.id,

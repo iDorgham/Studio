@@ -43,10 +43,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Default ref: the PR's merge with the base branch, the same code typecheck and test run.
       - uses: actions/checkout@v4
         with:
-          # The PR's own head commit, not the temporary merge with the base branch.
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:

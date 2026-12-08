@@ -79,13 +79,24 @@ async function runCli(plan: CliPlan): Promise<void> {
   process.on("SIGTERM", stop);
 }
 
-function openInDefaultBrowser(url: string): void {
-  const [command, args] = platform() === "win32"
+interface HandlerProcess {
+  once(event: "error" | "exit", listener: (code: number | null) => void): unknown;
+  unref(): void;
+}
+type Launch = (command: string, args: string[]) => HandlerProcess;
+const launchDetached: Launch = (command, args) => spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true });
+
+/** Hands the access link to the system URL handler. Failures are reported with a fixed message, never with the link. */
+export function openInDefaultBrowser(url: string, launch: Launch = launchDetached, report: (message: string) => void = console.error): void {
+  const [command, args]: [string, string[]] = platform() === "win32"
     ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]]
     : platform() === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-  const browser = spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true });
-  browser.once("error", () => console.error("Could not open a browser automatically. Configure a default browser and restart the pilot; the access token was withheld."));
-  browser.unref();
+  const failed = () => report("Could not open a browser automatically. Configure a default browser and restart the pilot; the access token was withheld.");
+  const handler = launch(command, args);
+  handler.once("error", failed);
+  // A handler that starts but exits non-zero (or is killed) did not open anything either.
+  handler.once("exit", (code) => { if (code !== 0) failed(); });
+  handler.unref();
 }
 
 /**

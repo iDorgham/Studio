@@ -57,15 +57,6 @@ jobs:
     # the default branch only, and store the App key there instead of as a repo secret.
     environment: factory-decision
     steps:
-      - name: Check out the base branch definition only
-        # actions/checkout v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-          sparse-checkout: .github/factory
-          sparse-checkout-cone-mode: true
-
       - name: Create the decision App token
         id: app
         # actions/create-github-app-token v3.4.0
@@ -79,6 +70,16 @@ jobs:
           permission-contents: read
           permission-pull-requests: read
           permission-issues: read
+
+      - name: Check out the base branch definition only
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          token: ${{ steps.app.outputs.token }}
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/factory
+          sparse-checkout-cone-mode: true
 
       - name: Evaluate and publish the decision check
         env:

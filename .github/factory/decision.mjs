@@ -130,6 +130,7 @@ async function evaluatePr(number) {
       headSha, headRepo: pr.head.repo?.full_name, baseRepo: pr.base.repo.full_name,
     },
     files: [], filesTruncated: true, task: { found: 0 }, checks: [], evidence: [], ownerCommand: null,
+    commentsTruncated: false,
   };
 
   if (!problems.length) {
@@ -139,9 +140,11 @@ async function evaluatePr(number) {
     const idMatch = (pr.title || '').match(/^\[([A-Z][A-Z0-9]*-\d{3,})\]/);
     facts.task = await loadTask(policy, idMatch?.[1], baseRef);
     facts.checks = await loadChecks(policy, headSha);
-    const comments = (await paginate(`/repos/${REPO}/issues/${number}/comments`)).items;
+    const commentHistory = await paginate(`/repos/${REPO}/issues/${number}/comments`);
+    facts.commentsTruncated = commentHistory.truncated;
+    const comments = commentHistory.items;
     facts.evidence = parseEvidenceComments(comments, policy.identities.reviewer);
-    facts.ownerCommand = findOwnerCommand(comments, policy.owner, headSha);
+    facts.ownerCommand = commentHistory.truncated ? null : findOwnerCommand(comments, policy.owner, headSha);
   }
 
   const result = decide(facts);

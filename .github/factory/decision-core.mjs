@@ -139,6 +139,7 @@ export function sameLogin(a, b) {
  *   pr: { number, title, draft, authorLogin, headSha, headRepo, baseRepo },
  *   files: [{ filename, previous_filename, status, additions, deletions }],
  *   filesTruncated: boolean,
+ *   commentsTruncated: boolean,
  *   task: { found: number, frontMatter } ,
  *   checks: [{ name, app, status, conclusion, headSha }],   // newest run per required name
  *   evidence: [...parseEvidenceComments],
@@ -158,6 +159,12 @@ export function decide(f) {
 
   if (f.policyProblems?.length) {
     return { state: 'invalid-policy', rules, reasons: f.policyProblems.map((p) => `Policy: ${p}`) };
+  }
+  if (f.commentsTruncated === true) {
+    return {
+      state: 'human-review', rules,
+      reasons: ['PR comment history is incomplete; owner commands cannot be safely determined.'],
+    };
   }
   const p = f.policy;
   const pr = f.pr;
@@ -206,7 +213,9 @@ export function decide(f) {
   else pass('E4', `${counted.length} files, ${lines} lines`);
 
   // E5: the Action cannot judge version sizes, so any manifest change fails closed.
-  const manifests = f.files.filter((x) => matchesAny(x.filename, p.eligible.dependency_manifests));
+  const manifests = f.files.filter((x) =>
+    matchesAny(x.filename, p.eligible.dependency_manifests)
+    || (x.previous_filename && matchesAny(x.previous_filename, p.eligible.dependency_manifests)));
   if (manifests.length) fail('E5', `dependency manifest changed: ${manifests.map((x) => x.filename).join(', ')}`);
   else pass('E5');
 
@@ -251,12 +260,14 @@ export function decide(f) {
     if (d.pr !== pr.number) bad.push('pr');
     if (d.task_id !== taskId) bad.push('task_id');
     if (d.policy_version !== f.policyVersion) bad.push(`policy_version (expected ${f.policyVersion})`);
-    if (!Array.isArray(d.criteria) || d.criteria.length === 0) bad.push('criteria');
+    if (!Array.isArray(d.criteria) || d.criteria.length === 0
+      || d.criteria.some((c) => !c || typeof c !== 'object' || Array.isArray(c))) bad.push('criteria');
     if (bad.length) reasons.push(`Evidence record does not match: ${bad.join(', ')}`);
     else evidenceVerdict = d.verdict;
 
     if (evidenceVerdict) {
-      if (Array.isArray(d.triggers_fired) && d.triggers_fired.length) fail('E6', `trigger: ${d.triggers_fired.join(', ')}`);
+      if (d.triggers_fired !== undefined && !Array.isArray(d.triggers_fired)) fail('E6', 'triggers_fired is not a list');
+      else if (Array.isArray(d.triggers_fired) && d.triggers_fired.length) fail('E6', `trigger: ${d.triggers_fired.join(', ')}`);
       else if (!rules.E6) pass('E6');
     }
   }

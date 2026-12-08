@@ -82,16 +82,26 @@ check("fresh synthetic store initialized in scratch", existsSync(DB) && statSync
 function startPilot(persona) {
   return new Promise((resolveStart, reject) => {
     const child = spawn(process.execPath, ["--import", HOOK, join(BUILD, "pilot", "a9", "main.js"), "serve", "--db", DB, "--persona", persona, "--port", "0"], {
-      cwd: REPO, env: { ...process.env, STUDIO_BUILD_ROOT: BUILD }, windowsHide: true,
+      cwd: REPO, env: { ...process.env, STUDIO_BUILD_ROOT: BUILD, STUDIO_PILOT_ACCESS_FD: "3" }, windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe", "pipe"],
     });
     children.push(child);
     report.pids.push({ role: `pilot-${persona}`, pid: child.pid });
     let out = "";
+    let entry = "";
+    const maybeStarted = () => {
+      const base = out.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/);
+      const link = entry.match(/(http:\/\/127\.0\.0\.1:\d+\/access#[a-f0-9]{64})/);
+      if (base && link) {
+        if (out.includes("/access#") || out.includes("access=")) { reject(new Error("pilot wrote an access token to stdout")); return; }
+        resolveStart({ url: base[1], entry: link[1], child });
+      }
+    };
     child.stdout.on("data", (d) => {
       out += d.toString();
-      const m = out.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/);
-      if (m) resolveStart({ url: m[1], child });
+      maybeStarted();
     });
+    child.stdio[3].on("data", (d) => { entry += d.toString(); maybeStarted(); });
     child.stderr.on("data", () => {});
     child.on("exit", (code) => reject(new Error(`pilot ${persona} exited ${code}`)));
     setTimeout(() => reject(new Error("pilot did not start")), 15000);
@@ -275,7 +285,7 @@ try {
 
   // ================= owner, desktop 1440 =================
   let owner = await startPilot("owner");
-  await viewport(owner.url + "/", DESKTOP);
+  await viewport(owner.entry, DESKTOP);
   await waitFor(`document.querySelector('[aria-label="Accept finding R-01"]')`);
   check("owner persona is the owner view", (await ev(`document.getElementById('persona').textContent`)).startsWith("Owner view"));
   await tabCoverage("owner-desktop-1440");
@@ -343,7 +353,7 @@ try {
   // ================= restart: a different process, handset 390 =================
   owner = await startPilot("owner");
   check("restart uses a different process", owner.child.pid !== report.pids.find((p) => p.role === "pilot-owner").pid);
-  await viewport(owner.url + "/", HANDSET);
+  await viewport(owner.entry, HANDSET);
   await waitFor(`document.querySelector('#pieces article.card')`);
   await sleep(300);
   await focusAndActivate(`document.getElementById('export')`, enter);
@@ -360,11 +370,70 @@ try {
   const hdirs = await ev(`(() => { const a = document.getElementById('ar-LDG-03'); const e = document.getElementById('en-LDG-03'); return { ar: [a.dir, a.lang, getComputedStyle(a).direction], en: [e.dir, e.lang, getComputedStyle(e).direction] }; })()`);
   check("Arabic caption is rtl/ar and English is ltr/en at handset", JSON.stringify(hdirs.ar) === '["rtl","ar","rtl"]' && JSON.stringify(hdirs.en) === '["ltr","en","ltr"]', hdirs);
   await shot("owner-handset-390.png");
+
+  // ---- STU-001 checks: run last on the owner store, because they create new revisions ----
+  const said = (text) => waitFor(`document.getElementById('msg').textContent.includes(${JSON.stringify(text)})`);
+  const byId = (id) => `document.getElementById('${id}')`;
+  const record = `[...document.querySelectorAll('#decisions button')].find(b => b.textContent.includes('Record WhatsApp'))`;
+  check("an anonymous request is refused", (await fetch(`${owner.url}/api/week?client=lodge&week=${WEEK}`)).status === 401);
+  check("the client decision is listed after the restart", (await ev(`document.querySelector('#decisions .history li').textContent`)).includes("Synthetic client OK"));
+  const AR = "The Lodge بيقولكم كل سنة وانتم طيبين";
+  await ev(`(() => { const t = ${byId("ar-LDG-03")}; t.value = ${JSON.stringify(AR)}; t.dispatchEvent(new Event('input')); return true; })()`);
+  await focusAndActivate(`document.querySelector('[aria-label="Accept finding R-02"]')`, enter);
+  await said("R-02 is now accepted");
+  check("focus returns to the used control after the reload", (await ev(`document.activeElement.getAttribute('aria-label')`)) === "Accept finding R-02");
+  check("typed text survives an unrelated action", (await ev(`${byId("ar-LDG-03")}.value`)) === AR);
+  await focusAndActivate(byId("save-LDG-03"), enter);
+  await said("Saved LDG-03");
+  check("Arabic that starts with a Latin name stays right-to-left", (await ev(`getComputedStyle(document.querySelector('#preview-LDG-03 p[lang=ar] bdi')).direction`)) === "rtl");
+  await focusAndActivate(byId("arrev-LDG-03"), enter);
+  await said("Arabic reviewed for LDG-03");
+  const ring = await ev(`(() => { const e = document.activeElement; const s = getComputedStyle(e); return { id: e.id, visible: e.matches(':focus-visible'), style: s.outlineStyle, width: parseFloat(s.outlineWidth) }; })()`);
+  check("a now-disabled control hands focus to its card, with a ring", ring.id === "card-LDG-03" && ring.visible && ring.style === "solid" && ring.width >= 2, ring);
+  // The guard is only proven from a state where these buttons are enabled.
+  const offered = `[!${byId("submit-LDG-03")}.disabled, !${byId("approve-LDG-03")}.disabled, ${"document.querySelector('#card-LDG-03 .unsaved')"}.hidden].join()`;
+  const typeEnglish = (value) => ev(`(() => { const t = ${byId("en-LDG-03")}; t.value = ${JSON.stringify(value)}; t.dispatchEvent(new Event('input')); return true; })()`);
+  const savedEnglish = await ev(`${byId("en-LDG-03")}.value`);
+  check("submit and approval are offered for the saved revision", (await ev(offered)) === "true,true,true");
+  await typeEnglish("Synthetic unsaved line.");
+  check("unsaved edits disable submit and approval", (await ev(offered)) === "false,false,false");
+  await typeEnglish(savedEnglish);
+  check("putting the saved text back enables them again", (await ev(offered)) === "true,true,true");
+  await focusAndActivate(byId("approve-LDG-03"), enter);
+  await said("Approved LDG-03");
+  await ev(`(() => { document.querySelector('#decisions select').value = 'changes_requested'; return true; })()`);
+  await focusAndActivate(record, enter);
+  await said("Choose at least one field");
+  check("a change request with no field is refused and the approval stays", (await ev(`${byId("card-LDG-03")}.textContent`)).includes("Approved: this revision."));
+  await ev(`(() => { document.querySelector('#decisions select').value = 'changes_requested'; document.querySelector('#decisions input[value=caption_en]').checked = true; return true; })()`);
+  await focusAndActivate(record, enter);
+  await waitFor(`${byId("card-LDG-03")}.textContent.includes('Client requested changes')`);
+  check("only the reopened field is editable", await ev(`${byId("title-LDG-03")}.readOnly && ${byId("ar-LDG-03")}.readOnly && !${byId("en-LDG-03")}.readOnly`));
+  await ev(`(() => { const t = ${byId("en-LDG-03")}; t.value = 'Synthetic shorter line.'; t.dispatchEvent(new Event('input')); return true; })()`);
+  await focusAndActivate(byId("save-LDG-03"), enter);
+  await said("Saved LDG-03");
+  // WCAG contrast of every visible, enabled text element against its own background, in both colour schemes.
+  const lowContrast = `(() => {
+    const parse = (c) => (c.match(/[\\d.]+/g) || []).map(Number);
+    const lum = (c) => { const [r, g, b] = c.slice(0, 3).map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const bg = (el) => { for (; el; el = el.parentElement) { const c = parse(getComputedStyle(el).backgroundColor); if (c.length === 3 || c[3] > 0) return c; } return [255, 255, 255]; };
+    return [...document.querySelectorAll('.banner, h1, h2, label, p, li, strong, bdi, code, .pill, button, select, textarea, input[type=text]')]
+      .filter((e) => e.getClientRects().length > 0 && !e.disabled)
+      .map((e) => { const [a, b] = [lum(parse(getComputedStyle(e).color)), lum(bg(e))].sort((x, y) => y - x); return { el: e.id || e.tagName + '.' + e.className, ratio: (a + 0.05) / (b + 0.05) }; })
+      .filter((r) => r.ratio < 4.5);
+  })()`;
+  for (const scheme of ["light", "dark"]) {
+    await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    const low = await ev(lowContrast);
+    check(`${scheme}: no text below 4.5:1 contrast`, low.length === 0, low.slice(0, 5));
+    await shot(`owner-handset-390-${scheme}.png`);
+  }
+  await cdp("Emulation.setEmulatedMedia", { features: [] });
   await stopPilot(owner);
 
   // ================= Friends human: separate process, desktop and handset =================
   const friends = await startPilot("friends");
-  await viewport(friends.url + "/", DESKTOP);
+  await viewport(friends.entry, DESKTOP);
   await waitFor(`document.getElementById('persona').textContent.indexOf('Friends') >= 0`);
   check("Friends persona is read-only and shows only Friends Bar", (await ev(`[...document.querySelectorAll('#client option')].map(o => o.textContent).join('|')`)) === "Friends Bar (synthetic)");
   check("Friends has no Lodge text on the page", !(await ev(`/Lodge|LDG-/.test(document.body.innerText)`)));
@@ -376,7 +445,7 @@ try {
   await exportKeyboard("friends-desktop-1440", join(OUT, "downloads", "friends-desktop-1440"), "friends");
   await tabCoverage("friends-desktop-1440");
   await shot("friends-desktop-1440.png");
-  await viewport(friends.url + "/", HANDSET);
+  await viewport(friends.entry, HANDSET);
   await waitFor(`document.getElementById('persona').textContent.indexOf('Friends') >= 0`);
   check("Friends handset has no horizontal overflow", !(await ev(`document.documentElement.scrollWidth > document.documentElement.clientWidth`)));
   await tabCoverage("friends-handset-390");

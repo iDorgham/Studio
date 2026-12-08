@@ -102,7 +102,7 @@ Three capabilities exist in P0, and only these: `research.read`, `content.draft`
 │   ├── adapters/    Claude CLI provider adapter and related contracts
 │   └── testing/     Test harness: seeded studio, fake text provider, fake fetch
 ├── tests/           Executable acceptance tests (vitest), one file per acceptance area
-├── e2e/             Playwright walkthrough, marked test.fixme until the web app exists
+├── e2e/             Playwright walkthrough of the local pilot (pnpm e2e)
 ├── fixtures/        Synthetic workbook, brand voice, research and gold examples
 │   ├── lodge/
 │   └── friends/
@@ -172,7 +172,7 @@ The P0 spec ([`docs/specs/p0-spec.md`](docs/specs/p0-spec.md)) maps each accepta
 | A27 | Approval is human-only, with no external effects | `tests/a27-approval.test.ts` |
 | A31 | Research evidence states, claim gate, accepted-only drafting | `tests/a31-research.test.ts` |
 | A32–A36 | Language, team capabilities, client decision, public fetch, Arabic review | `tests/a32-a36-language-team-client.test.ts`, `tests/a35-public-fetch.test.ts` |
-| A9, A30 | Owner walkthrough and accessibility (desktop and handset) | `e2e/p0-walkthrough.spec.ts` (`test.fixme`) |
+| A9, A30 | Owner walkthrough and accessibility (desktop and handset) | `e2e/p0-walkthrough.spec.ts` (`pnpm e2e`; PDF shaping stays `test.fixme`) |
 | Provider | Claude adapter contract (fake `spawn` only) | `tests/claude-adapter-contract.test.ts` |
 
 The Playwright suite and the real Claude CLI call are out of scope for Step 3.

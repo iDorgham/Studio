@@ -110,7 +110,11 @@ export interface ScopedStudio {
     requestChanges(pieceId: string, revisionId: string, note: string): Piece;
   };
   approvals: { approve(pieceId: string, revisionId: string): Approval; get(pieceId: string): Approval | null };
-  clientDecisions: { record(input: { approvalId: string; channel: ClientDecision["channel"]; outcome: ClientDecision["outcome"]; note: string; evidence?: string; fieldsRequested?: FieldName[] }): ClientDecision };
+  clientDecisions: {
+    record(input: { approvalId: string; channel: ClientDecision["channel"]; outcome: ClientDecision["outcome"]; note: string; evidence?: string; fieldsRequested?: FieldName[] }): ClientDecision;
+    /** Decisions recorded against any approval of this piece, oldest first. Humans in the client's scope only. */
+    list(pieceId: string): ClientDecision[];
+  };
   exports: { build(weekStart: string): ExportPack };
 }
 export interface AllClientsView { listPieces(): (Piece & { clientLabel: string })[] }

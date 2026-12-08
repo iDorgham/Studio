@@ -24,9 +24,7 @@
   "include": [
     "packages/**/*.ts",
     "pilot/**/*.ts",
-    "tests/**/*.ts"
-  ],
-  "exclude": [
-    "e2e"
+    "tests/**/*.ts",
+    "e2e/**/*.ts"
   ]
 }

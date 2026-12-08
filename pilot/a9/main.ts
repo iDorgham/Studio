@@ -1,10 +1,12 @@
 // CLI for the A9 local pilot. Synthetic data only.
 //   init  --db <file> [--repo-root <dir>]                       create and seed a new store (refuses an existing path)
-//   serve --db <file> --persona owner|friends [--port <n>]      serve 127.0.0.1 (port 0 = ephemeral; the chosen URL is printed)
+//   serve --db <file> --persona owner|friends [--port <n>]      serve 127.0.0.1 (port 0 = ephemeral; opens the default browser)
 // serve never chooses a role for you: --persona must be given explicitly, and a missing or unknown role is refused before any
 // store is opened or any server is started.
-import { realpathSync } from "node:fs";
+import { realpathSync, writeSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { platform } from "node:os";
 import { resolve } from "node:path";
 import { initPilotStore, startPilot, type Persona } from "./app";
 
@@ -63,9 +65,27 @@ async function runCli(plan: CliPlan): Promise<void> {
   }
   const server = await startPilot({ dbPath: plan.dbPath, repoRoot: plan.repoRoot, persona: plan.persona, port: plan.port });
   console.log(`SYNTHETIC pilot (${plan.persona}, read-only for friends) listening at ${server.url} db=${plan.dbPath}`);
+  const entryFd = process.env.STUDIO_PILOT_ACCESS_FD;
+  if (entryFd !== undefined) {
+    const fd = Number(entryFd);
+    if (!Number.isSafeInteger(fd) || fd < 3) throw new Error("STUDIO_PILOT_ACCESS_FD must name an open descriptor 3 or higher");
+    writeSync(fd, `${server.entryUrl}\n`);
+  } else {
+    console.log("Opening the local pilot in your default browser; the access token is not written to the terminal.");
+    openInDefaultBrowser(server.entryUrl);
+  }
   const stop = () => { server.close().finally(() => process.exit(0)); };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+}
+
+function openInDefaultBrowser(url: string): void {
+  const [command, args] = platform() === "win32"
+    ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]]
+    : platform() === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+  const browser = spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true });
+  browser.once("error", () => console.error("Could not open a browser automatically. Configure a default browser and restart the pilot; the access token was withheld."));
+  browser.unref();
 }
 
 /**

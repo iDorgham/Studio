@@ -1,7 +1,7 @@
 // A9 local pilot (STUDIO-P0-A9-WALKTHROUGH-01). Synthetic fixtures only. Loopback only. No provider, fetch, sending or credentials.
 // Composition root: createStudio + the merged SQLite adapter + a fake text provider. The persona is fixed at launch on the
 // server; the browser never supplies a member id, role or capability. Scope is enforced by the domain (forClient -> NotFoundError).
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -188,7 +188,29 @@ const weekParam = (v: string | null): string => {
   return v;
 };
 
-export interface PilotServer { url: string; persona: Persona; close(): Promise<void> }
+// ---- access ----
+// One random value per launch, kept in memory only. It says "this browser was given this run's link"; it never names a
+// client, member or role, which stay fixed on the server.
+const ACCESS_BYTES = 32;
+const cookieName = (host: string) => `studio_pilot_${host.split(":")[1]}`; // cookies ignore ports, so the name carries it
+
+function sameSecret(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function hasAccess(req: IncomingMessage, host: string, token: string): boolean {
+  const prefix = `${cookieName(host)}=`;
+  return (req.headers.cookie ?? "").split(";").map((c) => c.trim()).some((c) => c.startsWith(prefix) && sameSecret(c.slice(prefix.length), token));
+}
+
+const ACCESS_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Opening Studio pilot</title><body><p role="status">Opening the local Studio pilot…</p><script>(function(){"use strict";var token=location.hash.slice(1);history.replaceState(null,"","/access");if(!/^[a-f0-9]{64}$/.test(token)){document.querySelector("p").textContent="This access link is missing or invalid.";return;}fetch("/api/session",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({token:token})}).then(function(r){if(!r.ok)throw new Error();location.replace("/");}).catch(function(){document.querySelector("p").textContent="This access link is invalid or the pilot has stopped.";});})();</script></body></html>`;
+
+/** The pilot only ever holds fixtures, so the file a viewer may pass around says so. packHash does not cover the HTML. */
+const labelSynthetic = (html: string) =>
+  html.replace("<body>", '<body>\n<p role="note" lang="en" dir="ltr"><strong>SYNTHETIC SAMPLE</strong> · invented fixture content · not sent or published</p>');
+
+export interface PilotServer { url: string; entryUrl: string; persona: Persona; close(): Promise<void> }
 
 /** Opens an initialized store and serves the pilot on 127.0.0.1. Never creates or seeds a store. */
 export async function startPilot(opts: { dbPath: string; repoRoot: string; persona: Persona; port: number }): Promise<PilotServer> {
@@ -203,6 +225,7 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
   const studio = createStudio(depsFor(store, opts.repoRoot));
   const scoped = (clientId: string) => studio.session(actorId).forClient(clientId);
   const writable = opts.persona === "owner";
+  const accessToken = randomBytes(ACCESS_BYTES).toString("hex");
 
   // All API calls run one at a time in this process. The domain has no general concurrency guarantee.
   let queue: Promise<unknown> = Promise.resolve();
@@ -233,6 +256,10 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
           approvedRevisionId: p.approvedRevisionId, reopenedFields: p.reopenedFields, reviewRequest: p.reviewRequest ?? null,
           revision: { id: rev.id, number: rev.number, fields: rev.fields, arabicReviewed: rev.arabicReviewed },
           approval: approval ? { id: approval.id, revisionId: approval.revisionId, approvedBy: approval.approvedBy, approvedAt: approval.approvedAt } : null,
+          decisions: s.clientDecisions.list(p.id).map((d) => ({
+            id: d.id, approvalId: d.approvalId, channel: d.channel, outcome: d.outcome, note: d.note,
+            fieldsRequested: d.fieldsRequested, recordedAt: d.recordedAt,
+          })),
         };
       });
       return { synthetic: true, client: { id: client, label: CLIENT_LABELS[client] }, week, pieces, findings: s.research.listFindings() };
@@ -242,7 +269,7 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
       const week = weekParam(url.searchParams.get("week"));
       const pack = scoped(client).exports.build(week);
       const manifestJson = pack.files["manifest.json"] ?? "";
-      const indexHtml = pack.files["index.html"] ?? "";
+      const indexHtml = labelSynthetic(pack.files["index.html"] ?? "");
       return {
         synthetic: true, client, week, manifest: pack.manifest, indexHtml,
         hashes: { manifestJson: sha(manifestJson), indexHtml: sha(indexHtml), packHash: pack.manifest.packHash },
@@ -312,6 +339,10 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
       if (typeof f !== "string" || !FIELD_NAMES.includes(f as FieldName)) throw new ValidationError(["fieldsRequested"], "Unknown field");
       return f as FieldName;
     });
+    // An empty list would reopen nothing and leave the piece impossible to edit.
+    if (outcomeValue === "changes_requested" && fieldsRequested.length === 0) {
+      throw new ValidationError(["fieldsRequested"], "Choose at least one field to reopen");
+    }
     const d = s.clientDecisions.record({
       approvalId: textField(b, "approvalId", 64), channel: "whatsapp", outcome: outcomeValue, note: textField(b, "note", 500),
       evidence: "synthetic-local-record (nothing sent)", fieldsRequested,
@@ -338,6 +369,33 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
       }
     }
     const url = new URL(req.url ?? "/", `http://${expectedHost}`);
+    if (req.method === "GET" && url.pathname === "/access") {
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+      });
+      res.end(ACCESS_PAGE);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/session") {
+      try {
+        const body = await readJson(req);
+        const offered = typeof body.token === "string" ? body.token : "";
+        if (!sameSecret(offered, accessToken)) { send(res, 401, { error: "Access denied" }); return; }
+        res.writeHead(204, { "cache-control": "no-store", "set-cookie": `${cookieName(expectedHost)}=${accessToken}; HttpOnly; SameSite=Strict; Path=/` });
+        res.end();
+      } catch (e) {
+        const mapped = mapError(e);
+        send(res, mapped.status, mapped.body);
+      }
+      return;
+    }
+    // Everything else, the page included, needs this run's cookie. Checked before any body is read.
+    if (!hasAccess(req, expectedHost, accessToken)) {
+      res.setHeader("connection", "close");
+      send(res, 401, { error: "Access denied. Open Studio from the pilot's local browser window." });
+      return;
+    }
     if (req.method === "GET" && url.pathname === "/") {
       res.writeHead(200, {
         "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff",
@@ -370,6 +428,7 @@ export async function startPilot(opts: { dbPath: string; repoRoot: string; perso
   let closed: Promise<void> | null = null;
   return {
     url: `http://127.0.0.1:${port}`,
+    entryUrl: `http://127.0.0.1:${port}/access#${accessToken}`,
     persona: opts.persona,
     close: () => {
       closed ??= new Promise<void>((resolve) => {

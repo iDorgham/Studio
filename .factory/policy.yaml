@@ -1,5 +1,6 @@
-# Draft for owner review. Do not merge until every identity/task field is
-# decided and the decision app has been installed and observed on a test PR.
+# Draft for owner review. Merge only after every identity/task field is decided
+# and the decision app and factory-decision environment are configured.
+# After merge, verify the check on a separate test PR before treating it as ready.
 # This file stays in report-only mode; it cannot approve, merge, or deploy.
 
 schema: 1

@@ -1,0 +1,97 @@
+# Draft for owner review. Merge only after every identity/task field is decided
+# and the decision app and factory-decision environment are configured.
+# After merge, verify the check on a separate test PR before treating it as ready.
+# This file stays in report-only mode; it cannot approve, merge, or deploy.
+
+schema: 1
+revision: 1
+mode: report-only
+owner: "iDorgham"
+
+repository:
+  name: iDorgham/Studio
+  base_branch: main
+  task_prefix: STU              # Proposed by this onboarding draft; owner review required.
+  tasks_path: tasks/           # Proposed location for versioned task files.
+
+publishing:
+  route: ready-task
+  linear_team: DEV
+  linear_project: https://linear.app/mediabubble/project/software-factory-977570ff23e7
+
+identities:
+  developer: iDorgham
+  reviewer: iDorgham           # Solo-user setup; E9 independence fails and routes decisions to the owner.
+  decision_publisher: studio-factory-decision-idorgham # Installed on Studio only; private-key secret and neutral run pending.
+  decision_check_name: factory/decision
+  approval_review: false
+
+required_checks:
+  # Observed on successful Studio CI run 47906579720 (head dfa8c6a).
+  - name: typecheck
+    app: github-actions
+  - name: test
+    app: github-actions
+
+review:
+  max_rounds: 5
+  max_attempts_same_failure: 3
+
+human_review:
+  timeout_hours: 72
+
+eligible:
+  task_risk: [low]
+  change_types: [docs, tests, copy, styling, bugfix, refactor-no-behavior-change]
+  paths:
+    - "src/**"
+    - "docs/**"
+    - "tests/**"
+  max_files_changed: 15
+  max_lines_changed: 400
+  ignore_for_size:
+    - "**/*.lock"
+    - "**/package-lock.json"
+    - "**/__snapshots__/**"
+  dependency_updates: none
+  dependency_manifests:
+    - "**/package.json"
+    - "**/requirements*.txt"
+    - "**/pyproject.toml"
+    - "**/go.mod"
+    - "**/Cargo.toml"
+    - "**/Gemfile"
+    - "**/composer.json"
+    - "**/pubspec.yaml"
+
+escalate:
+  paths:
+    - ".github/**"
+    - ".factory/**"
+    - ".agents/**"
+    - ".claude/**"
+    - ".codex/**"
+    - "tasks/**"
+    - "**/CODEOWNERS"
+    - "**/.env*"
+    - "**/migrations/**"
+    - "**/auth/**"
+    - "**/billing/**"
+    - "**/payments/**"
+    - "infra/**"
+    - "deploy/**"
+  deleted_test_globs:
+    - "tests/**"
+    - "**/*.test.*"
+    - "**/*.spec.*"
+  triggers:
+    - auth-or-permissions
+    - secrets-or-credentials
+    - schema-or-migration
+    - payments-or-billing
+    - infra-deploy-or-release-config
+    - new-or-major-dependency
+    - policy-or-branch-rules
+    - client-or-production-data
+    - tests-removed-or-coverage-lowered
+    - task-risk-medium-or-high

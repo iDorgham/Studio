@@ -1,4 +1,4 @@
-# Draft for owner review. Do not merge until every blank identity/task field is
+# Draft for owner review. Do not merge until every identity/task field is
 # decided and the decision app has been installed and observed on a test PR.
 # This file stays in report-only mode; it cannot approve, merge, or deploy.
 
@@ -19,9 +19,9 @@ publishing:
   linear_project: https://linear.app/mediabubble/project/software-factory-977570ff23e7
 
 identities:
-  developer: iDorgham           # Matches the GitHub identity authoring Studio PRs; reconfirm before use.
-  reviewer: ""                # Confirm the separate evidence-comment identity.
-  decision_publisher: ""       # Owner installs a least-privilege GitHub App and supplies its slug.
+  developer: iDorgham
+  reviewer: iDorgham           # Solo-user setup; E9 independence fails and routes decisions to the owner.
+  decision_publisher: studio-factory-decision-idorgham # Installed on Studio only; private-key secret and neutral run pending.
   decision_check_name: factory/decision
   approval_review: false
 

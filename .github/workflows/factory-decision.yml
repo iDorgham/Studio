@@ -1,0 +1,87 @@
+# Software Factory decision check (owner-controlled).
+#
+# Install in the TARGET repository, not in this kit:
+#   .github/workflows/factory-decision.yml   <- this file
+#   .github/factory/decision.mjs             <- docs/automation/action/decision.mjs
+#   .github/factory/decision-core.mjs        <- docs/automation/action/decision-core.mjs
+# Steps, secrets and branch rules: docs/automation/action/README.md.
+#
+# Safety contract (docs/automation/AUTOMATION.md, trust boundary):
+# - Runs the workflow and script from the base branch only. It never checks out,
+#   installs or runs code from the pull request.
+# - GITHUB_TOKEN gets no permissions. All API calls use a short-lived GitHub App
+#   token limited to checks:write plus read access.
+# - Only the decision App can publish the decision check. Branch rules must name
+#   the App as the check's expected source.
+
+name: factory-decision
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  issue_comment:
+    types: [created, edited]
+  workflow_run:
+    # PLACEHOLDER: list the workflow names that publish your required checks.
+    workflows: ["CI"]
+    types: [completed]
+  push:
+    # PLACEHOLDER: the base branch named in .factory/policy.yaml.
+    branches: [main]
+    paths: [".factory/policy.yaml"]
+  schedule:
+    # Re-check open PRs so an overdue owner decision is flagged. 06:17 UTC daily.
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number to re-evaluate"
+        required: true
+        type: number
+
+permissions: {}
+
+concurrency:
+  # One evaluation per PR at a time; a newer event replaces a queued older one.
+  group: factory-decision-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr || github.event.workflow_run.pull_requests[0].number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  decide:
+    # Skip comments on plain issues; every other event is evaluated.
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    # Optional hardening: create this environment with "Deployment branches" set to
+    # the default branch only, and store the App key there instead of as a repo secret.
+    environment: factory-decision
+    steps:
+      - name: Check out the base branch definition only
+        # actions/checkout v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/factory
+          sparse-checkout-cone-mode: true
+
+      - name: Create the decision App token
+        id: app
+        # actions/create-github-app-token v3.4.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          # PLACEHOLDER: repository or environment variable holding the App's client ID.
+          client-id: ${{ vars.FACTORY_DECISION_APP_CLIENT_ID }}
+          # PLACEHOLDER: secret holding the App's private key. Never commit the key.
+          private-key: ${{ secrets.FACTORY_DECISION_APP_PRIVATE_KEY }}
+          permission-checks: write
+          permission-contents: read
+          permission-pull-requests: read
+          permission-issues: read
+
+      - name: Evaluate and publish the decision check
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          FACTORY_PR: ${{ inputs.pr }}
+        run: node .github/factory/decision.mjs
